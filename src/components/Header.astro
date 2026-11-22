@@ -10,12 +10,12 @@ const path = Astro.url.pathname.replace(/\/?$/, '/');
 
 <header>
   <div class="wrap bar">
-    <a class="logo" href="/" aria-label="Home">
+    <a class="logo" href="/">
       <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true">
         <rect width="32" height="32" rx="7" fill="currentColor" />
         <path d="M8 11.5 16 7l8 4.5v9L16 25l-8-4.5z M8 11.5 16 16l8-4.5M16 16v9" fill="none" stroke="var(--bg)" stroke-width="2.2" stroke-linejoin="round" />
       </svg>
-      <span>shipped<b>by</b>simon</span>
+      <span>shipped<b>by</b>simon<span class="sr-only">, home</span></span>
     </a>
     <nav aria-label="Main">
       {nav.map((item) => (
@@ -51,9 +51,12 @@ const path = Astro.url.pathname.replace(/\/?$/, '/');
     color: var(--muted);
     text-decoration: none;
     font-size: 0.95rem;
-    padding: 6px 10px;
+    padding: 10px 12px;
     border-radius: 8px;
   }
   nav a:hover { color: var(--text); background: var(--surface); }
+  @media (max-width: 520px) {
+    nav { width: calc(100% + 24px); justify-content: space-between; margin-inline: -12px; }
+  }
   nav a[aria-current='page'] { color: var(--text); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
 </style>

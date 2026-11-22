@@ -35,13 +35,20 @@ const isTodo = (s: string) => s.startsWith('TODO');
   ))}
 
   <h2>Skills</h2>
-  <ul class="tags">
-    {resume.skills.map((s) => <li>{s}</li>)}
-  </ul>
+  <div class="skills">
+    {resume.skills.map((g) => (
+      <div class="skill-group">
+        <h3>{g.group}</h3>
+        <ul class="tags">
+          {g.items.map((s) => <li>{s}</li>)}
+        </ul>
+      </div>
+    ))}
+  </div>
 
   <h2 id="contact">Contact</h2>
   <div class="card contact">
-    <p>The best way to reach me:</p>
+    <p>I'm in Brooklyn. Email is the fastest way to reach me.</p>
     <div class="contact-links">
       {site.links.email && <a class="button primary" href={`mailto:${site.links.email}`}>Email me</a>}
       <a class="button" href={site.links.github}>GitHub</a>
@@ -58,6 +65,9 @@ const isTodo = (s: string) => s.startsWith('TODO');
   .period { font: 0.85rem var(--mono); }
   .org { margin: 2px 0 10px; }
   .timeline ul { margin: 0; padding-left: 1.1em; }
+  .timeline li li + li { margin-top: 6px; }
+  .skills { display: grid; gap: 18px; }
+  .skill-group h3 { font-size: 0.95rem; color: var(--muted); margin-bottom: 8px; }
   .contact p { margin-bottom: 14px; }
   .contact-links { display: flex; flex-wrap: wrap; gap: 10px; }
 </style>

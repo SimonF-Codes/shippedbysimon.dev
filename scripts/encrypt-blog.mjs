@@ -63,7 +63,12 @@ const key = await crypto.subtle.deriveKey(
   false,
   ['encrypt'],
 );
-const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(JSON.stringify({ posts })));
+// Pad to a multiple of 16 KB so the ciphertext size says little about how much
+// was written. Trailing spaces are valid JSON whitespace.
+const BUCKET = 16 * 1024;
+const json = JSON.stringify({ posts });
+const padded = json + ' '.repeat((BUCKET - (enc.encode(json).length % BUCKET)) % BUCKET);
+const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(padded));
 
 const b64 = (buf) => Buffer.from(buf).toString('base64');
 await writeFile(

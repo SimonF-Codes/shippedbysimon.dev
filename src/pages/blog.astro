@@ -13,8 +13,9 @@ import encrypted from '../data/blog.enc.json';
         <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
       </svg>
       <p class="eyebrow">Blog</p>
-      <h1>Not public yet</h1>
+      <h1 id="lock-title" tabindex="-1">Not public yet</h1>
       <p class="muted">The writing here is private for now. If you have the password, come on in.</p>
+      <noscript><p class="error">Unlocking the blog needs JavaScript.</p></noscript>
       <form id="unlock" autocomplete="off">
         <label for="pw" class="sr-only">Password</label>
         <input id="pw" type="password" placeholder="Password" required autocomplete="current-password" />
@@ -38,26 +39,26 @@ import encrypted from '../data/blog.enc.json';
   .lock-card { max-width: 440px; width: 100%; text-align: center; padding: 34px 28px; }
   .lock-icon { color: var(--accent); margin-bottom: 8px; }
   .lock-card h1 { font-size: 1.8rem; }
+  h1:focus { outline: none; }
   form { display: flex; gap: 10px; margin-top: 18px; }
   input {
     flex: 1;
     min-width: 0;
     padding: 10px 12px;
     border-radius: 10px;
-    border: 1px solid var(--line);
+    border: 1px solid var(--field-line);
     background: var(--bg);
     color: var(--text);
     font: inherit;
   }
   input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .error { color: var(--accent); margin: 12px 0 0; font-size: 0.92rem; }
-  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .error { color: var(--danger); margin: 12px 0 0; font-size: 0.92rem; }
   .blog-head { display: flex; justify-content: space-between; align-items: center; }
   .blog-head .eyebrow { margin: 0; }
   #view :global(.post-list) { list-style: none; padding: 0; display: grid; gap: 14px; margin-top: 24px; }
   #view :global(.post-list a) { color: var(--text); text-decoration: none; }
-  #view :global(.post-list a:hover h3) { color: var(--accent); }
-  #view :global(.post-list h3) { margin: 0 0 4px; }
+  #view :global(.post-list a:hover h2) { color: var(--accent); }
+  #view :global(.post-list h2) { margin: 0 0 4px; font-size: 1.12rem; }
   #view :global(.date) { font: 0.85rem var(--mono); color: var(--muted); }
   #view :global(article.post) { margin-top: 24px; }
   #view :global(article.post pre) { overflow-x: auto; padding: 14px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); }
@@ -69,10 +70,8 @@ import encrypted from '../data/blog.enc.json';
   type Encrypted = { iterations: number; salt: string; iv: string; data: string };
   type Post = { slug: string; title: string; date: string; summary: string; html: string };
 
-  const STORE = 'blog-key';
   const enc = JSON.parse(document.getElementById('blog-data')!.textContent!) as Encrypted;
   const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-  const toB64 = (b: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(b)));
 
   const locked = document.getElementById('locked')!;
   const unlocked = document.getElementById('unlocked')!;
@@ -81,13 +80,34 @@ import encrypted from '../data/blog.enc.json';
   const input = document.getElementById('pw') as HTMLInputElement;
   let posts: Post[] = [];
 
+  // The unlocked key is kept as a non-extractable CryptoKey: scripts can use it
+  // to decrypt but can never read its bytes. It's stored in IndexedDB (scoped to
+  // this ciphertext's salt) only so a reload in the same browser stays unlocked.
+  const DB = 'blog-keys';
+  const keyId = enc.salt;
+  function idb<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open(DB, 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('keys');
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const req = fn(open.result.transaction('keys', mode).objectStore('keys'));
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      };
+    });
+  }
+  const saveKey = (k: CryptoKey) => idb('readwrite', (s) => s.put(k, keyId)).catch(() => {});
+  const loadKey = () => idb<CryptoKey | undefined>('readonly', (s) => s.get(keyId)).catch(() => undefined);
+  const forgetKeys = () => idb('readwrite', (s) => s.clear()).catch(() => {});
+
   async function deriveKey(password: string) {
     const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
     return crypto.subtle.deriveKey(
       { name: 'PBKDF2', salt: fromB64(enc.salt), iterations: enc.iterations, hash: 'SHA-256' },
       base,
       { name: 'AES-GCM', length: 256 },
-      true,
+      false,
       ['decrypt'],
     );
   }
@@ -98,9 +118,18 @@ import encrypted from '../data/blog.enc.json';
   }
 
   const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const fmt = (d: string) => (d ? new Date(d + 'T00:00:00').toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : '');
+  const fmt = (d: string) => {
+    const t = new Date(d + 'T00:00:00');
+    return esc(isNaN(+t) ? d : t.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }));
+  };
 
-  function render() {
+  // Move focus to the new view's heading so keyboard and screen-reader users land in the right place.
+  function focusHeading() {
+    const h = view.querySelector('h1');
+    if (h) { h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); }
+  }
+
+  function render(moveFocus = true) {
     const slug = decodeURIComponent(location.hash.replace(/^#\/?/, ''));
     const post = posts.find((p) => p.slug === slug);
     if (post) {
@@ -112,24 +141,25 @@ import encrypted from '../data/blog.enc.json';
       view.innerHTML =
         '<h1>Blog</h1><ul class="post-list">' +
         posts
-          .map((p) => `<li class="card"><a href="#/${encodeURIComponent(p.slug)}"><h3>${esc(p.title)}</h3><span class="date">${fmt(p.date)}</span>${p.summary ? `<p class="muted" style="margin:6px 0 0">${esc(p.summary)}</p>` : ''}</a></li>`)
+          .map((p) => `<li class="card"><a href="#/${encodeURIComponent(p.slug)}"><h2>${esc(p.title)}</h2><span class="date">${fmt(p.date)}</span>${p.summary ? `<p class="muted" style="margin:6px 0 0">${esc(p.summary)}</p>` : ''}</a></li>`)
           .join('') +
         '</ul>';
       document.title = 'Blog';
     }
     window.scrollTo(0, 0);
+    if (moveFocus) focusHeading();
   }
 
-  function show(open: boolean) {
+  function show(open: boolean, moveFocus = true) {
     locked.hidden = open;
     unlocked.hidden = !open;
-    if (open) render();
+    if (open) render(moveFocus);
   }
 
-  async function unlockWith(key: CryptoKey) {
+  async function unlockWith(key: CryptoKey, moveFocus = true) {
     posts = await decrypt(key);
-    try { sessionStorage.setItem(STORE, toB64(await crypto.subtle.exportKey('raw', key))); } catch {}
-    show(true);
+    await saveKey(key);
+    show(true, moveFocus);
   }
 
   document.getElementById('unlock')!.addEventListener('submit', async (e) => {
@@ -144,30 +174,31 @@ import encrypted from '../data/blog.enc.json';
     } catch {
       error.textContent = 'That password didn’t work.';
       error.hidden = false;
+      input.focus();
     } finally {
       button.disabled = false;
       button.textContent = 'Unlock';
     }
   });
 
-  document.getElementById('lock')!.addEventListener('click', () => {
-    try { sessionStorage.removeItem(STORE); } catch {}
+  document.getElementById('lock')!.addEventListener('click', async () => {
+    await forgetKeys();
     posts = [];
     view.innerHTML = '';
     history.replaceState(null, '', location.pathname);
+    document.title = 'Blog';
     show(false);
+    input.focus();
   });
 
   window.addEventListener('hashchange', () => { if (posts.length) render(); });
 
   (async () => {
     try {
-      const saved = sessionStorage.getItem(STORE);
-      if (!saved) return;
-      const key = await crypto.subtle.importKey('raw', fromB64(saved), 'AES-GCM', true, ['decrypt']);
-      await unlockWith(key);
+      const saved = await loadKey();
+      if (saved) await unlockWith(saved, false);
     } catch {
-      try { sessionStorage.removeItem(STORE); } catch {}
+      forgetKeys();
     }
   })();
 </script>

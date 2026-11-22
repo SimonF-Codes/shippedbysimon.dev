@@ -1,0 +1,126 @@
+---
+// The fixed background: a night sky with an aurora, snowfall and a pine ridge.
+
+// Small deterministic RNG so the scene looks the same on every build.
+function rng(seed: number) {
+  return () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+}
+
+function stars(seed: number, count: number, w = 2000, h = 1400) {
+  const r = rng(seed);
+  return Array.from({ length: count }, () => {
+    const a = (0.35 + r() * 0.65).toFixed(2);
+    return `${Math.round(r() * w)}px ${Math.round(r() * h)}px 0 rgba(255,255,255,${a})`;
+  }).join(',');
+}
+
+// A ridge of layered pine trees as one SVG path.
+function pines(seed: number, base: number, minH: number, maxH: number, width = 1600, height = 420) {
+  const r = rng(seed);
+  let d = `M0 ${height} L0 ${height - base}`;
+  let x = 0;
+  while (x < width + 40) {
+    const h = minH + r() * (maxH - minH);
+    const w = h * (0.42 + r() * 0.12);
+    const y0 = height - base;
+    const t = (f: number) => y0 - h * f;
+    d += ` L${x} ${y0} L${x + w * 0.12} ${t(0.3)} L${x + w * 0.02} ${t(0.3)} L${x + w * 0.24} ${t(0.62)} L${x + w * 0.15} ${t(0.62)}`;
+    d += ` L${x + w * 0.5} ${y0 - h}`;
+    d += ` L${x + w * 0.85} ${t(0.62)} L${x + w * 0.76} ${t(0.62)} L${x + w * 0.98} ${t(0.3)} L${x + w * 0.88} ${t(0.3)} L${x + w} ${y0}`;
+    x += w * (0.55 + r() * 0.35);
+  }
+  d += ` L${width + 60} ${height} Z`;
+  return d.replace(/\d+\.\d+/g, (m) => String(Math.round(+m)));
+}
+
+// Snowflakes in three depths: far ones are small, slow and faint.
+const r = rng(41);
+const depths = [
+  { n: 40, size: [1.5, 2.5], time: [18, 28], alpha: [0.35, 0.55] },
+  { n: 28, size: [2.5, 4], time: [12, 18], alpha: [0.55, 0.8] },
+  { n: 12, size: [5, 7], time: [8, 12], alpha: [0.6, 0.85] },
+];
+const lerp = ([a, b]: number[]) => a + r() * (b - a);
+const flakes = depths.flatMap((d) =>
+  Array.from({ length: d.n }, () => {
+    const t = lerp(d.time);
+    return {
+      x: (r() * 100).toFixed(1),
+      s: lerp(d.size).toFixed(1),
+      t: t.toFixed(1),
+      // Negative delays start each flake partway down, so the sky is full on load.
+      d: (-r() * t).toFixed(1),
+      a: lerp(d.alpha).toFixed(2),
+      sway: Math.round(20 + r() * 50) * (r() > 0.5 ? 1 : -1),
+    };
+  }),
+);
+
+const starsSmall = stars(11, 220);
+---
+
+<div class="scene" aria-hidden="true">
+  <div class="stars" style={`box-shadow:${starsSmall}`}></div>
+  <div class="band b1"></div>
+  <div class="band b2"></div>
+  <div class="band b3"></div>
+  <svg class="ridge a2" viewBox="0 0 1600 420" preserveAspectRatio="xMidYMax slice"><path d={pines(13, 40, 110, 190)} /></svg>
+  <svg class="ridge a1" viewBox="0 0 1600 420" preserveAspectRatio="xMidYMax slice"><path d={pines(17, 0, 150, 250)} /></svg>
+  <div class="snow">
+    {flakes.map((f) => (
+      <i style={`--x:${f.x}%;--s:${f.s}px;--t:${f.t}s;--d:${f.d}s;--a:${f.a};--sway:${f.sway}px`} />
+    ))}
+  </div>
+</div>
+
+<style>
+  .scene {
+    position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none;
+    background: linear-gradient(#050a14, #0a1a26 70%, #0b1f22);
+  }
+  .stars { position: absolute; top: 0; left: 0; width: 1px; height: 1px; border-radius: 50%; }
+
+  /* Soft edges come from a static mask rather than a live blur filter, so the
+     animated bands stay cheap to composite on phones. */
+  .band {
+    position: absolute; left: -20%; width: 140%; height: 34vh; opacity: 0.55;
+    -webkit-mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 20%, transparent 100%);
+    mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 20%, transparent 100%);
+    animation: wave 18s ease-in-out infinite alternate;
+  }
+  .b1 { top: -8vh; background: linear-gradient(90deg, transparent, #2cf3a0 25%, #39d0c8 50%, #a77bff 75%, transparent); transform: skewY(-6deg); }
+  .b2 { top: 2vh; background: linear-gradient(90deg, transparent, #a77bff 20%, #5cf2b0 55%, transparent 85%); transform: skewY(5deg); opacity: 0.4; animation-duration: 24s; }
+  .b3 { top: 50vh; height: 18vh; background: linear-gradient(90deg, transparent 10%, #7b5cff 40%, #36e4a8 70%, transparent); opacity: 0.18; animation-duration: 30s; }
+  @keyframes wave { to { transform: translateX(8%) skewY(-2deg); } }
+
+  .ridge { position: absolute; left: 0; bottom: 0; width: 100%; height: 42vh; min-height: 220px; }
+  .a2 path { fill: #0b1d24; }
+  .a1 path { fill: #050d12; }
+
+  .snow i {
+    position: absolute; top: -12px; left: var(--x);
+    width: var(--s); height: var(--s); border-radius: 50%;
+    background: radial-gradient(circle, #f4fbff 35%, rgba(244, 251, 255, 0) 72%);
+    opacity: var(--a);
+    animation: fall var(--t) linear var(--d) infinite;
+  }
+  /* Half the flakes on small screens */
+  @media (max-width: 600px) {
+    .snow i:nth-child(2n) { display: none; }
+  }
+  @keyframes fall {
+    0% { transform: translate(0, 0); }
+    25% { transform: translate(var(--sway), 26vh); }
+    50% { transform: translate(0, 52vh); }
+    75% { transform: translate(calc(var(--sway) * -1), 78vh); }
+    100% { transform: translate(0, 105vh); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .band { animation: none; }
+    .snow { display: none; }
+  }
+</style>

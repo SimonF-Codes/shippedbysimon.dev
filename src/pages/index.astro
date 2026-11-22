@@ -2,12 +2,22 @@
 import Base from '../layouts/Base.astro';
 import ProjectCard from '../components/ProjectCard.astro';
 import { site, projects } from '../data/site';
+
+const person = {
+  '@context': 'https://schema.org',
+  '@type': 'Person',
+  name: site.name,
+  url: `https://${site.domain}/`,
+  jobTitle: 'Full-stack software engineer',
+  address: { '@type': 'PostalAddress', addressLocality: 'Brooklyn', addressRegion: 'NY', addressCountry: 'US' },
+  sameAs: [site.links.github, site.links.linkedin].filter(Boolean),
+};
 ---
 
 <Base>
+  <script slot="head" type="application/ld+json" set:html={JSON.stringify(person)} />
   <section class="hero">
-    <p class="eyebrow">Hi, I'm {site.name}</p>
-    <h1>{site.tagline}</h1>
+    <h1>Hi, I'm {site.shortName}.</h1>
     {site.intro.map((p) => <p class="lead">{p}</p>)}
     <div class="actions">
       <a class="button primary" href="/projects/">See what I've shipped</a>
@@ -16,10 +26,23 @@ import { site, projects } from '../data/site';
   </section>
 
   <section>
-    <h2>Things I'm into</h2>
+    <h2>What I work with</h2>
     <ul class="tags">
       {site.interests.map((i) => <li>{i}</li>)}
     </ul>
+  </section>
+
+  <section>
+    <h2>Off the clock</h2>
+    <div class="otc">
+      {site.offTheClock.map((o) => (
+        <div class="card otc-item">
+          <span class="otc-icon" aria-hidden="true">{o.icon}</span>
+          <h3>{o.title}</h3>
+          <p class="muted">{o.text}</p>
+        </div>
+      ))}
+    </div>
   </section>
 
   <section>
@@ -41,4 +64,9 @@ import { site, projects } from '../data/site';
   .heading-row h2 { margin: 0; }
   .heading-row a { font-size: 0.95rem; }
   .grid { display: grid; gap: 16px; }
+  .otc { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+  .otc-item { padding: 18px 20px; }
+  .otc-item h3 { margin: 8px 0 4px; }
+  .otc-item p { margin: 0; font-size: 0.95rem; }
+  .otc-icon { font-size: 1.5rem; color: var(--accent); line-height: 1; }
 </style>

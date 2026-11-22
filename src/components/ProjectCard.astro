@@ -4,15 +4,18 @@ import type { Project } from '../data/site';
 interface Props {
   project: Project;
   compact?: boolean;
+  /** Heading level for the project name, so pages keep a clean outline. */
+  level?: 2 | 3;
 }
 
-const { project, compact = false } = Astro.props;
+const { project, compact = false, level = 3 } = Astro.props;
+const H = level === 2 ? 'h2' : 'h3';
 const link = project.url ?? project.repo;
 ---
 
 <article class="card project">
   <div class="top">
-    <h3>{link ? <a href={link}>{project.name}</a> : project.name}</h3>
+    <H class="name">{link ? <a href={link}>{project.name}</a> : project.name}</H>
     <span class={`status s-${project.status.replace(' ', '-').toLowerCase()}`}>{project.status}</span>
   </div>
   <p class="summary">{project.summary}</p>
@@ -29,9 +32,9 @@ const link = project.url ?? project.repo;
 <style>
   .project { display: flex; flex-direction: column; gap: 12px; }
   .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-  h3 { margin: 0; }
-  h3 a { color: var(--text); text-decoration: none; }
-  h3 a:hover { color: var(--accent); }
+  .name { margin: 0; font-size: 1.12rem; }
+  .name a { color: var(--text); text-decoration: none; }
+  .name a:hover { color: var(--accent); }
   .summary { margin: 0; }
   .details { margin: 0; padding-left: 1.1em; color: var(--muted); font-size: 0.95rem; }
   .details li + li { margin-top: 4px; }

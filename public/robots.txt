@@ -1,3 +1,4 @@
 User-agent: *
-Disallow: /blog
 Allow: /
+
+Sitemap: https://shippedbysimon.dev/sitemap.xml
