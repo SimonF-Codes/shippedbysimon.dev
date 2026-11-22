@@ -1,0 +1,49 @@
+---
+import type { Project } from '../data/site';
+
+interface Props {
+  project: Project;
+  compact?: boolean;
+}
+
+const { project, compact = false } = Astro.props;
+const link = project.url ?? project.repo;
+---
+
+<article class="card project">
+  <div class="top">
+    <h3>{link ? <a href={link}>{project.name}</a> : project.name}</h3>
+    <span class={`status s-${project.status.replace(' ', '-').toLowerCase()}`}>{project.status}</span>
+  </div>
+  <p class="summary">{project.summary}</p>
+  {!compact && (
+    <ul class="details">
+      {project.details.map((d) => <li>{d}</li>)}
+    </ul>
+  )}
+  <ul class="tags">
+    {project.stack.map((s) => <li>{s}</li>)}
+  </ul>
+</article>
+
+<style>
+  .project { display: flex; flex-direction: column; gap: 12px; }
+  .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  h3 { margin: 0; }
+  h3 a { color: var(--text); text-decoration: none; }
+  h3 a:hover { color: var(--accent); }
+  .summary { margin: 0; }
+  .details { margin: 0; padding-left: 1.1em; color: var(--muted); font-size: 0.95rem; }
+  .details li + li { margin-top: 4px; }
+  .status {
+    flex: none;
+    font: 600 0.7rem/1 var(--mono);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    padding: 5px 8px;
+    border-radius: 6px;
+    border: 1px dashed currentColor;
+    color: var(--muted);
+  }
+  .s-shipped { color: var(--accent); border-style: solid; }
+</style>

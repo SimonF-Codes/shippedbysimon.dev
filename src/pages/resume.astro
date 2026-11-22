@@ -1,0 +1,63 @@
+---
+import Base from '../layouts/Base.astro';
+import { resume, site } from '../data/site';
+
+const isTodo = (s: string) => s.startsWith('TODO');
+---
+
+<Base title="Résumé" description="Experience, skills and how to get in touch with Simon.">
+  <p class="eyebrow">Résumé</p>
+  <div class="title-row">
+    <h1>Experience</h1>
+    {resume.pdf && <a class="button" href={resume.pdf} download>Download PDF</a>}
+  </div>
+  <p class:list={['muted', { todo: isTodo(resume.summary) }]}>{resume.summary}</p>
+
+  <h2>Work</h2>
+  <ol class="timeline">
+    {resume.experience.map((job) => (
+      <li class="card">
+        <div class="job-head">
+          <h3 class:list={{ todo: isTodo(job.role) }}>{job.role}</h3>
+          <span class="muted period">{job.period}</span>
+        </div>
+        <p class="muted org">{job.org}</p>
+        <ul>
+          {job.points.map((pt) => <li class:list={{ todo: isTodo(pt) }}>{pt}</li>)}
+        </ul>
+      </li>
+    ))}
+  </ol>
+
+  <h2>Education</h2>
+  {resume.education.map((e) => (
+    <p><strong>{e.school}</strong> · {e.detail} <span class="muted">· {e.period}</span></p>
+  ))}
+
+  <h2>Skills</h2>
+  <ul class="tags">
+    {resume.skills.map((s) => <li>{s}</li>)}
+  </ul>
+
+  <h2 id="contact">Contact</h2>
+  <div class="card contact">
+    <p>The best way to reach me:</p>
+    <div class="contact-links">
+      {site.links.email && <a class="button primary" href={`mailto:${site.links.email}`}>Email me</a>}
+      <a class="button" href={site.links.github}>GitHub</a>
+      {site.links.linkedin && <a class="button" href={site.links.linkedin}>LinkedIn</a>}
+    </div>
+  </div>
+</Base>
+
+<style>
+  .title-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+  .timeline { list-style: none; padding: 0; margin: 0; display: grid; gap: 16px; }
+  .job-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: baseline; }
+  .job-head h3 { margin: 0; }
+  .period { font: 0.85rem var(--mono); }
+  .org { margin: 2px 0 10px; }
+  .timeline ul { margin: 0; padding-left: 1.1em; }
+  .contact p { margin-bottom: 14px; }
+  .contact-links { display: flex; flex-wrap: wrap; gap: 10px; }
+</style>

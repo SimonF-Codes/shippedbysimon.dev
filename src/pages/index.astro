@@ -1,0 +1,44 @@
+---
+import Base from '../layouts/Base.astro';
+import ProjectCard from '../components/ProjectCard.astro';
+import { site, projects } from '../data/site';
+---
+
+<Base>
+  <section class="hero">
+    <p class="eyebrow">Hi, I'm {site.name}</p>
+    <h1>{site.tagline}</h1>
+    {site.intro.map((p) => <p class="lead">{p}</p>)}
+    <div class="actions">
+      <a class="button primary" href="/projects/">See what I've shipped</a>
+      <a class="button" href="/resume/">Résumé &amp; contact</a>
+    </div>
+  </section>
+
+  <section>
+    <h2>Things I'm into</h2>
+    <ul class="tags">
+      {site.interests.map((i) => <li>{i}</li>)}
+    </ul>
+  </section>
+
+  <section>
+    <div class="heading-row">
+      <h2>Recent projects</h2>
+      <a href="/projects/">All projects →</a>
+    </div>
+    <div class="grid">
+      {projects.slice(0, 3).map((p) => <ProjectCard project={p} compact />)}
+    </div>
+  </section>
+</Base>
+
+<style>
+  .hero { padding: 12px 0 8px; }
+  .lead { font-size: 1.1rem; color: var(--muted); max-width: 62ch; }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 26px; }
+  .heading-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-top: 2.2em; margin-bottom: 0.5em; }
+  .heading-row h2 { margin: 0; }
+  .heading-row a { font-size: 0.95rem; }
+  .grid { display: grid; gap: 16px; }
+</style>

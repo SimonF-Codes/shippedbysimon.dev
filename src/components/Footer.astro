@@ -1,0 +1,23 @@
+---
+import { site } from '../data/site';
+const year = new Date().getFullYear();
+---
+
+<footer>
+  <div class="wrap row">
+    <span>© {year} {site.name}</span>
+    <span class="links">
+      <a href={site.links.github}>GitHub</a>
+      {site.links.linkedin && <a href={site.links.linkedin}>LinkedIn</a>}
+      {site.links.email && <a href={`mailto:${site.links.email}`}>Email</a>}
+    </span>
+  </div>
+</footer>
+
+<style>
+  footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 0.9rem; }
+  .row { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-top: 22px; padding-bottom: 30px; }
+  .links { display: flex; gap: 16px; }
+  .links a { color: var(--muted); }
+  .links a:hover { color: var(--accent); }
+</style>
