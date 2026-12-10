@@ -10,7 +10,9 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
-    "blog:encrypt": "node --env-file=.env scripts/encrypt-blog.mjs"
+    "blog:encrypt": "node scripts/encrypt-blog.mjs",
+    "blog:encrypt:op": "op run --env-file=.env.1password -- node scripts/encrypt-blog.mjs",
+    "blog:publish": "git -C blog-drafts push && gh workflow run deploy.yml -R SimonF-Codes/shippedbysimon.dev"
   },
   "dependencies": {
     "@fontsource-variable/sora": "5.3.0",
