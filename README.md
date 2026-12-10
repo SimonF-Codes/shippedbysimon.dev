@@ -16,12 +16,23 @@ Almost everything lives in [`src/data/site.ts`](src/data/site.ts): the intro, li
 
 ## The private blog
 
-The repo is public, so blog posts are encrypted before they're committed:
+The site repo is public, so blog posts never go into it in plain text:
 
-- Write posts as Markdown in `blog-drafts/` (git-ignored, never pushed). Each needs `title` and `date` at the top; `summary` is optional and `draft: true` skips a post.
-- Put the password in `.env` as `BLOG_PASSWORD=...` (see `.env.example`). `.env` is git-ignored too.
-- Run `npm run blog:encrypt`, then commit `src/data/blog.enc.json`.
+- Posts are Markdown files in the **private** repo [SimonF-Codes/shippedbysimon-blog-drafts](https://github.com/SimonF-Codes/shippedbysimon-blog-drafts). Clone it into `blog-drafts/` (git-ignored here). Each post needs `title` and `date` front matter; `summary` is optional and `draft: true` skips a post.
+- **Deploys encrypt the blog themselves.** The workflow checks out the drafts with a read-only deploy key (`DRAFTS_DEPLOY_KEY` secret), encrypts them with the `BLOG_PASSWORD` secret, deletes the plain text, then builds. Neither the password nor the encrypted file is committed.
+- **To publish a post:** commit it in `blog-drafts/`, then run `npm run blog:publish`. That pushes the drafts and starts a deploy. Pushing to the site repo deploys too.
+- **Any machine can build** with plain `npm run build`. Without the drafts and password, the blog page just says it isn't built here.
 
-Visitors see a lock screen. The browser decrypts the posts only after the right password is entered (AES-256-GCM, key derived with PBKDF2-SHA256 at 600,000 iterations), so use a long password. Changing the password means editing `.env` and re-running `npm run blog:encrypt`. Old encrypted versions stay in the public git history, though, and still open with the old password: a new password protects future posts, not past ones. Use a long, random password that you don't use anywhere else.
+### Previewing the blog locally
 
-Back up `blog-drafts/` somewhere private: it's the only plain-text copy of your posts.
+You need the drafts and the password. Get the password from 1Password instead of copying `.env` around:
+
+1. Install the 1Password CLI (`brew install 1password-cli`) and turn on *Settings → Developer → Integrate with 1Password CLI* in the 1Password app.
+2. Keep the password in an item named `shippedbysimon.dev blog` in your Private vault (the reference is in `.env.1password`).
+3. Run `npm run blog:encrypt:op`, then `npm run dev`.
+
+A local `.env` with `BLOG_PASSWORD=...` still works with `npm run blog:encrypt`.
+
+Visitors see a lock screen. The browser decrypts the posts only after the right password is entered (AES-256-GCM, key derived with PBKDF2-SHA256 at 600,000 iterations), so use a long password.
+
+**Changing the password:** update the `BLOG_PASSWORD` secret (`gh secret set BLOG_PASSWORD -R SimonF-Codes/shippedbysimon.dev`) and the 1Password item, then redeploy. Encrypted versions committed before December 2026 are still in the public git history and still open with the old password, so a new password protects future posts, not those.

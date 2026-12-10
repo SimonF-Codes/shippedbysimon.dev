@@ -1,10 +1,13 @@
 // Encrypts the Markdown posts in blog-drafts/ into src/data/blog.enc.json.
 //
-// blog-drafts/ is git-ignored, so your plain-text posts never reach the public repo.
-// Only the encrypted file is committed and published. The site decrypts it in the
-// visitor's browser after they type the password (AES-256-GCM, key from PBKDF2-SHA256).
+// blog-drafts/ is a clone of the private SimonF-Codes/shippedbysimon-blog-drafts
+// repo and is git-ignored here, so plain-text posts never reach the public repo.
+// The deploy workflow runs this script with BLOG_PASSWORD from a GitHub secret,
+// so neither the password nor the ciphertext is committed. The site decrypts the
+// posts in the visitor's browser (AES-256-GCM, key from PBKDF2-SHA256).
 //
-// Usage: put BLOG_PASSWORD in .env, then run `npm run blog:encrypt`.
+// Locally the password comes from the environment, from 1Password
+// (`npm run blog:encrypt:op`), or from a .env file (`npm run blog:encrypt`).
 
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { webcrypto as crypto } from 'node:crypto';
@@ -16,9 +19,12 @@ const DRAFTS = path.join(ROOT, 'blog-drafts');
 const OUT = path.join(ROOT, 'src/data/blog.enc.json');
 const ITERATIONS = 600_000;
 
+if (!process.env.BLOG_PASSWORD) {
+  try { process.loadEnvFile(path.join(ROOT, '.env')); } catch {}
+}
 const password = process.env.BLOG_PASSWORD ?? '';
 if (password.length < 12) {
-  console.error('BLOG_PASSWORD in .env must be at least 12 characters. The encrypted posts are public, so a long password is what keeps them private.');
+  console.error('BLOG_PASSWORD is missing or shorter than 12 characters. Set it in the environment, run `npm run blog:encrypt:op` to read it from 1Password, or put it in .env.');
   process.exit(1);
 }
 
@@ -44,7 +50,13 @@ function parse(file, raw) {
   };
 }
 
-const files = (await readdir(DRAFTS).catch(() => [])).filter((f) => f.endsWith('.md'));
+// Fail rather than publish an empty blog when the drafts aren't there.
+const files = (
+  await readdir(DRAFTS).catch(() => {
+    console.error('No blog-drafts/ folder. Clone it first: git clone https://github.com/SimonF-Codes/shippedbysimon-blog-drafts.git blog-drafts');
+    process.exit(1);
+  })
+).filter((f) => f.endsWith('.md') && f.toLowerCase() !== 'readme.md');
 const posts = [];
 for (const f of files) {
   const post = parse(f, await readFile(path.join(DRAFTS, f), 'utf8'));

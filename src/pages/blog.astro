@@ -1,6 +1,13 @@
 ---
 import Base from '../layouts/Base.astro';
-import encrypted from '../data/blog.enc.json';
+
+// Built by `npm run blog:encrypt` (or the deploy workflow) and never committed.
+// Optional so the site still builds on a machine without the drafts or password.
+const built = import.meta.glob('../data/blog.enc.json', { eager: true, import: 'default' });
+const encrypted = Object.values(built)[0] ?? null;
+if (!encrypted && import.meta.env.PROD && process.env.CI) {
+  throw new Error('src/data/blog.enc.json is missing: the deploy must encrypt the blog before building.');
+}
 ---
 
 <Base title="Blog" description="Simon's blog. Currently private." noindex>
@@ -70,7 +77,9 @@ import encrypted from '../data/blog.enc.json';
   type Encrypted = { iterations: number; salt: string; iv: string; data: string };
   type Post = { slug: string; title: string; date: string; summary: string; html: string };
 
-  const enc = JSON.parse(document.getElementById('blog-data')!.textContent!) as Encrypted;
+  const parsed = JSON.parse(document.getElementById('blog-data')!.textContent!) as Encrypted | null;
+  // A local build without the drafts has no posts to unlock.
+  const enc: Encrypted = parsed ?? { iterations: 1, salt: '', iv: '', data: '' };
   const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
   const locked = document.getElementById('locked')!;
@@ -165,6 +174,11 @@ import encrypted from '../data/blog.enc.json';
   document.getElementById('unlock')!.addEventListener('submit', async (e) => {
     e.preventDefault();
     error.hidden = true;
+    if (!parsed) {
+      error.textContent = 'The blog isn’t built on this copy of the site. Run npm run blog:encrypt first.';
+      error.hidden = false;
+      return;
+    }
     const button = (e.target as HTMLFormElement).querySelector('button')!;
     button.disabled = true;
     button.textContent = 'Unlocking…';
@@ -195,6 +209,7 @@ import encrypted from '../data/blog.enc.json';
 
   (async () => {
     try {
+      if (!parsed) return;
       const saved = await loadKey();
       if (saved) await unlockWith(saved, false);
     } catch {

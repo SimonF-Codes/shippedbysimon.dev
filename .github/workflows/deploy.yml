@@ -22,6 +22,19 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      # The private drafts repo, read with a read-only deploy key.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: SimonF-Codes/shippedbysimon-blog-drafts
+          ssh-key: ${{ secrets.DRAFTS_DEPLOY_KEY }}
+          path: blog-drafts
+          persist-credentials: false
+      - name: Encrypt the blog
+        run: npm run blog:encrypt
+        env:
+          BLOG_PASSWORD: ${{ secrets.BLOG_PASSWORD }}
+      - name: Remove plain-text drafts
+        run: rm -rf blog-drafts
       - run: npm run build
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
@@ -29,6 +42,8 @@ jobs:
 
   deploy:
     needs: build
+    # Other branches can run the build as a check, but only main goes live.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       pages: write
