@@ -6,8 +6,8 @@
 // so neither the password nor the ciphertext is committed. The site decrypts the
 // posts in the visitor's browser (AES-256-GCM, key from PBKDF2-SHA256).
 //
-// Locally the password comes from the environment, from 1Password
-// (`npm run blog:encrypt:op`), or from a .env file (`npm run blog:encrypt`).
+// Locally the password comes from 1Password (`npm run blog:encrypt:op`), which
+// fills in BLOG_PASSWORD from the reference in .env.1password. There is no .env.
 
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { webcrypto as crypto } from 'node:crypto';
@@ -19,12 +19,9 @@ const DRAFTS = path.join(ROOT, 'blog-drafts');
 const OUT = path.join(ROOT, 'src/data/blog.enc.json');
 const ITERATIONS = 600_000;
 
-if (!process.env.BLOG_PASSWORD) {
-  try { process.loadEnvFile(path.join(ROOT, '.env')); } catch {}
-}
 const password = process.env.BLOG_PASSWORD ?? '';
 if (password.length < 12) {
-  console.error('BLOG_PASSWORD is missing or shorter than 12 characters. Set it in the environment, run `npm run blog:encrypt:op` to read it from 1Password, or put it in .env.');
+  console.error('BLOG_PASSWORD is missing or shorter than 12 characters. Run `npm run blog:encrypt:op` to read it from 1Password.');
   process.exit(1);
 }
 

@@ -175,7 +175,7 @@ if (!encrypted && import.meta.env.PROD && process.env.CI) {
     e.preventDefault();
     error.hidden = true;
     if (!parsed) {
-      error.textContent = 'The blog isn’t built on this copy of the site. Run npm run blog:encrypt first.';
+      error.textContent = 'The blog isn’t built on this copy of the site. Run npm run blog:encrypt:op first.';
       error.hidden = false;
       return;
     }

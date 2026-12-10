@@ -25,14 +25,14 @@ The site repo is public, so blog posts never go into it in plain text:
 
 ### Previewing the blog locally
 
-You need the drafts and the password. Get the password from 1Password instead of copying `.env` around:
+You need the drafts and the password, which comes from 1Password:
 
 1. Install the 1Password CLI (`brew install 1password-cli`) and turn on *Settings → Developer → Integrate with 1Password CLI* in the 1Password app.
 2. Keep the password in an item named `shippedbysimon.dev blog` in your Private vault (the reference is in `.env.1password`).
 3. Run `npm run blog:encrypt:op`, then `npm run dev`.
 
-A local `.env` with `BLOG_PASSWORD=...` still works with `npm run blog:encrypt`.
-
 Visitors see a lock screen. The browser decrypts the posts only after the right password is entered (AES-256-GCM, key derived with PBKDF2-SHA256 at 600,000 iterations), so use a long password.
 
-**Changing the password:** update the `BLOG_PASSWORD` secret (`gh secret set BLOG_PASSWORD -R SimonF-Codes/shippedbysimon.dev`) and the 1Password item, then redeploy. Encrypted versions committed before December 2026 are still in the public git history and still open with the old password, so a new password protects future posts, not those.
+There is no local `.env`: the password lives only in 1Password and in the repo's `BLOG_PASSWORD` secret.
+
+**Changing the password:** update the 1Password item and the `BLOG_PASSWORD` secret (`op read 'op://Private/shippedbysimon.dev blog/password' | gh secret set BLOG_PASSWORD -R SimonF-Codes/shippedbysimon.dev`), then redeploy. Encrypted versions committed before December 2026 are still in the public git history and still open with the old password, so a new password protects future posts, not those.
