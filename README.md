@@ -16,6 +16,8 @@ Almost everything lives in [`src/data/site.ts`](src/data/site.ts): the intro, li
 
 ## The private blog
 
+The full design, its limits and the rules for adding other password-gated sections are in [docs/private-content.md](docs/private-content.md).
+
 The site repo is public, so blog posts never go into it in plain text:
 
 - Posts are Markdown files in the **private** repo [SimonF-Codes/shippedbysimon-blog-drafts](https://github.com/SimonF-Codes/shippedbysimon-blog-drafts). Clone it into `blog-drafts/` (git-ignored here). Each post needs `title` and `date` front matter; `summary` is optional and `draft: true` skips a post.

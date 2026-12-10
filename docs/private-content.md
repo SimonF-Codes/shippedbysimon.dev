@@ -1,0 +1,60 @@
+# Private content on a public site
+
+shippedbysimon.dev is a static site on GitHub Pages, built from a **public** repo. There is no server that can check a password, so private content is protected by **encryption, not access control**. The browser downloads ciphertext and decrypts it only after the visitor types the right password.
+
+The blog is the first thing built this way. This doc describes how it works and the rules any new password-gated section must follow.
+
+## How the blog works
+
+```
+private repo: SimonF-Codes/shippedbysimon-blog-drafts   (plain-text Markdown)
+        │  read-only deploy key (secret DRAFTS_DEPLOY_KEY)
+        ▼
+GitHub Actions deploy (.github/workflows/deploy.yml)
+  1. check out the drafts into blog-drafts/
+  2. scripts/encrypt-blog.mjs  ── BLOG_PASSWORD secret ──►  src/data/blog.enc.json
+  3. rm -rf blog-drafts
+  4. astro build  →  GitHub Pages
+        │
+        ▼
+browser: /blog/ shows a lock screen → password → decrypt in the page
+```
+
+- **Encryption:** AES-256-GCM. The key comes from the password via PBKDF2-SHA256 with 600,000 iterations, a random 16-byte salt and a 12-byte IV per build. Plain text is padded to 16 KB chunks, so the ciphertext size says little about how much was written.
+- **Never committed:** the plain text (it lives in the private repo), the password (it lives in 1Password and the Actions secret) and `src/data/blog.enc.json` (it's generated on every deploy and git-ignored).
+- **Fail-safe:** a CI build without `blog.enc.json` fails, so a broken deploy can't publish an empty blog. Locally, the page builds without it and says the blog isn't built here.
+- **In the browser:** the unlocked key is a *non-extractable* `CryptoKey`. It's stored in IndexedDB (database `blog-keys`, keyed by the ciphertext's salt) so a reload stays unlocked, and **Lock** clears it. Decrypted HTML is inserted with `innerHTML`. Under the site's security policy, scripts inside it never run.
+- **Where the password lives:** a 1Password item, read through `.env.1password` and `npm run blog:encrypt:op`, and the `BLOG_PASSWORD` Actions secret. There is no local `.env`.
+
+## What protects what
+
+| Threat | Protected? |
+|---|---|
+| Someone reading the public repo or its history | Yes: there's no plain text and no password in it |
+| Someone viewing the page source or the built files | Yes: ciphertext only |
+| Search engines | Gated pages are `noindex` and left out of the sitemap |
+| Someone guessing the password offline | Only as strong as the password: the ciphertext is public and can be attacked forever, so use long random passwords |
+| A viewer passing on the password or the decrypted content | **No.** Anyone with the password sees everything behind it |
+| Revoking one viewer's access | **No.** Only rotating the password works, and old ciphertext in git history still opens with the old password |
+| Knowing who viewed it | **No.** There's no server and no analytics |
+
+If a section needs per-viewer access, revocation or audit logs, this model can't provide them. That needs something server-side, such as Cloudflare Access in front of the site, which would mean moving off GitHub Pages.
+
+## Rules for any new gated section
+
+1. **The source lives in a private repo,** never in this one, not even briefly on a branch. Anything committed here is public, permanently.
+2. **Encrypt in the deploy workflow,** with the password from an Actions secret, the same way the blog does. Never commit ciphertext or a generated file.
+3. **Only content can be private, never code.** Every JavaScript file the page loads is public. Put the gated *data and copy* in the encrypted payload; interactive code must be fine to read publicly. Scripts inside decrypted HTML will not run.
+4. **Each gate gets its own salt and its own IndexedDB key entry.** A separate password per gate is fine: one secret per gate (for example `DEMO_<NAME>_PASSWORD`) and one 1Password item and line in `.env.1password` per gate.
+5. **Images and media must be encrypted too.** Encrypt them as separate blobs, fetch them after unlocking, decrypt them and show them through `URL.createObjectURL`. That needs `blob:` added to `img-src` (and to `media-src` for video) in the security policy in `src/layouts/Base.astro`. Leave out the EXIF data, which can hold GPS coordinates. Large videos mean big downloads before anything plays.
+6. **Check the security policy** in `src/layouts/Base.astro` before adding anything third-party: embeds, iframes, fonts or analytics are all blocked by default. Loosen it deliberately and narrowly, never with `*`.
+7. **Keep the public shell neutral.** The page title, description, share image, URL and headings are public. If it's sensitive that a demo *exists* for someone, don't put their name in any of those.
+8. **Mark gated pages `noindex`** (`<Base noindex>`) and leave them out of `src/pages/sitemap.xml.ts`.
+9. **Check for leaks before pushing.** Put a unique marker string in the private source and confirm it doesn't appear anywhere in `dist/`. The deploy should also fail if any marker shows up in plain text.
+
+## Day-to-day
+
+- **Publish a post:** commit it in `blog-drafts/`, then run `npm run blog:publish`.
+- **Preview the blog locally:** clone the drafts into `blog-drafts/`, run `npm run blog:encrypt:op` (1Password approves it), then `npm run dev`.
+- **Change the blog password:** update the 1Password item, then run `op read 'op://Private/shippedbysimon.dev blog/password' | gh secret set BLOG_PASSWORD -R SimonF-Codes/shippedbysimon.dev` and redeploy.
+- **Repo settings this depends on:** Actions secrets `BLOG_PASSWORD` and `DRAFTS_DEPLOY_KEY`, and a read-only deploy key on the drafts repo.
