@@ -2,7 +2,7 @@
 
 shippedbysimon.dev is a static site on GitHub Pages, built from a **public** repo. There is no server that can check a password, so private content is protected by **encryption, not access control**. The browser downloads ciphertext and decrypts it only after the visitor types the right password.
 
-The blog is the first thing built this way. This doc describes how it works and the rules any new password-gated section must follow.
+The blog was the first thing built this way, and `/demos/` is the second. This doc describes how it works and the rules any new password-gated section must follow.
 
 ## How the blog works
 
@@ -26,6 +26,22 @@ browser: /blog/ shows a lock screen → password → decrypt in the page
 - **In the browser:** the unlocked key is a *non-extractable* `CryptoKey`. It's stored in IndexedDB (database `blog-keys`, keyed by the ciphertext's salt) so a reload stays unlocked, and **Lock** clears it. Decrypted HTML is inserted with `innerHTML`. Under the site's security policy, scripts inside it never run.
 - **Where the password lives:** a 1Password item, read through `.env.1password` and `npm run blog:encrypt:op`, and the `BLOG_PASSWORD` Actions secret. There is no local `.env`.
 
+## How the demos work
+
+The demos follow the same path as the blog, with `scripts/encrypt-demos.mjs` and these differences:
+
+- **Source:** `blog-drafts/demos/demo-NN/` in the drafts repo: `demo.json` plus an `app/` folder. Folder names (`demo-01`) are public; client names stay inside the encryption.
+- **Keys:** each demo gets a random content key. Its own password (`DEMO_NN_PASSWORD`, its own salt) wraps that key, and the admin key (`DEMOS_ADMIN_KEY`, its own salt) opens a list of every demo with their content keys. So the admin sees everything and a viewer sees only their demo.
+- **Output:** `public/_private/demos/` (git-ignored, wiped on every run): `manifest.json` with the admin bundle and one gate per demo, `demo-NN.json` with the encrypted page, and `demo-NN/*.bin` with each image or file encrypted on its own and padded to 16 KB. Images have their EXIF (JPEG APP1/APP13/comments, PNG text and time chunks) removed first.
+- **Take-down:** a demo whose `expires` date has arrived is left out. A daily scheduled run of the deploy workflow rebuilds only when a demo is due, so it disappears on that day.
+- **Leak check:** the encrypt step writes the client names, demo names and each demo's `markers` to a temp file, and `scripts/check-leaks.mjs` fails the deploy if any appear in `dist/`.
+- **Fail-safe:** a CI build without `public/_private/demos/manifest.json` fails.
+- **Where the passwords live:** 1Password items read through `.env.demos.1password` (separate from `.env.1password`, so a missing demo item never breaks the blog), and one Actions secret each.
+
+### The demos' exception to rule 3
+
+Demos are software, so their code is private too. On `/demos/` only, the decrypted demo runs inside a frame built from a `blob:` URL, its scripts turned into `blob:` scripts, with its images and files served as `blob:` URLs. The security policy for that one page adds `blob:` and the outside map services listed in `src/data/demoHosts.ts` (map library, map tiles, place search and fonts). Every other page keeps the strict policy, and the site's own code stays readable. Keep `demoHosts.ts` narrow: add a host only when a demo needs it, never `*`.
+
 ## What protects what
 
 | Threat | Protected? |
@@ -44,7 +60,7 @@ If a section needs per-viewer access, revocation or audit logs, this model can't
 
 1. **The source lives in a private repo,** never in this one, not even briefly on a branch. Anything committed here is public, permanently.
 2. **Encrypt in the deploy workflow,** with the password from an Actions secret, the same way the blog does. Never commit ciphertext or a generated file.
-3. **Only content can be private, never code.** Every JavaScript file the page loads is public. Put the gated *data and copy* in the encrypted payload; interactive code must be fine to read publicly. Scripts inside decrypted HTML will not run.
+3. **Only content can be private, never code** (except on `/demos/`, see above). Every JavaScript file the page loads is public. Put the gated *data and copy* in the encrypted payload; interactive code must be fine to read publicly. Scripts inside decrypted HTML will not run.
 4. **Each gate gets its own salt and its own IndexedDB key entry.** A separate password per gate is fine: one secret per gate (for example `DEMO_<NAME>_PASSWORD`) and one 1Password item and line in `.env.1password` per gate.
 5. **Images and media must be encrypted too.** Encrypt them as separate blobs, fetch them after unlocking, decrypt them and show them through `URL.createObjectURL`. That needs `blob:` added to `img-src` (and to `media-src` for video) in the security policy in `src/layouts/Base.astro`. Leave out the EXIF data, which can hold GPS coordinates. Large videos mean big downloads before anything plays.
 6. **Check the security policy** in `src/layouts/Base.astro` before adding anything third-party: embeds, iframes, fonts or analytics are all blocked by default. Loosen it deliberately and narrowly, never with `*`.
@@ -58,3 +74,5 @@ If a section needs per-viewer access, revocation or audit logs, this model can't
 - **Preview the blog locally:** clone the drafts into `blog-drafts/`, run `npm run blog:encrypt:op` (1Password approves it), then `npm run dev`.
 - **Change the blog password:** update the 1Password item, then run `op read 'op://Private/shippedbysimon.dev blog/password' | gh secret set BLOG_PASSWORD -R SimonF-Codes/shippedbysimon.dev` and redeploy.
 - **Repo settings this depends on:** Actions secrets `BLOG_PASSWORD` and `DRAFTS_DEPLOY_KEY`, and a read-only deploy key on the drafts repo.
+- **Preview the demos locally:** with the drafts in `blog-drafts/`, run `npm run demos:encrypt:op`, then `npm run dev`.
+- **Demo secrets:** `DEMOS_ADMIN_KEY` and one `DEMO_NN_PASSWORD` per demo, each also in 1Password and `.env.demos.1password`.

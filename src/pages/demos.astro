@@ -1,0 +1,503 @@
+---
+import { existsSync } from 'node:fs';
+import Base from '../layouts/Base.astro';
+
+// Built by `npm run demos:encrypt` (or the deploy workflow) and never committed.
+// A deploy without it fails rather than publishing an empty demos page.
+if (import.meta.env.PROD && process.env.CI && !existsSync('public/_private/demos/manifest.json')) {
+  throw new Error('public/_private/demos/manifest.json is missing: the deploy must encrypt the demos before building.');
+}
+---
+
+<Base title="Demos" description="Working demos of software Simon has built. Private for now." noindex demos>
+  <section id="locked" class="lock">
+    <div class="card lock-card">
+      <svg class="lock-icon" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
+        <rect x="4.5" y="10.5" width="15" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+        <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+      </svg>
+      <p class="eyebrow">Demos</p>
+      <h1 id="lock-title" tabindex="-1">Demos are by invitation</h1>
+      <p class="muted">These are working versions of client and side projects. Enter the password you were given for your demo.</p>
+      <noscript><p class="error">Unlocking the demos needs JavaScript.</p></noscript>
+      <form id="unlock" autocomplete="off">
+        <label for="pw" class="sr-only">Password</label>
+        <input id="pw" type="password" placeholder="Password" required autocomplete="current-password" />
+        <button class="button primary" type="submit">Unlock</button>
+      </form>
+      <p id="error" class="error" role="alert" hidden></p>
+    </div>
+  </section>
+
+  <section id="unlocked" hidden>
+    <div class="demos-head">
+      <p class="eyebrow" id="mode-label">Demos · private</p>
+      <button id="lock" class="button" type="button">Lock</button>
+    </div>
+    <div id="view"></div>
+  </section>
+</Base>
+
+<style>
+  .lock { display: grid; place-items: center; min-height: 50vh; }
+  .lock-card { max-width: 440px; width: 100%; text-align: center; padding: 34px 28px; }
+  .lock-icon { color: var(--accent); margin-bottom: 8px; }
+  .lock-card h1 { font-size: 1.8rem; }
+  h1:focus { outline: none; }
+  form { display: flex; gap: 10px; margin-top: 18px; }
+  input {
+    flex: 1;
+    min-width: 0;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--field-line);
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+  }
+  input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .error { color: var(--danger); margin: 12px 0 0; font-size: 0.92rem; }
+  .demos-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .demos-head .eyebrow { margin: 0; }
+  #view :global(.demo-list) { list-style: none; padding: 0; display: grid; gap: 16px; margin-top: 24px; }
+  #view :global(.demo-list a) { color: var(--text); text-decoration: none; display: flex; flex-direction: column; gap: 8px; }
+  #view :global(.demo-list a:hover h2) { color: var(--accent); }
+  #view :global(.demo-list h2) { margin: 0; font-size: 1.12rem; }
+  #view :global(.row) { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  #view :global(.client) { margin: 0; font: 0.8rem/1.4 var(--mono); color: var(--accent-2); }
+  #view :global(.status) { flex: none; font: 600 0.7rem/1 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; padding: 5px 8px; border-radius: 6px; border: 1px dashed currentColor; color: var(--muted); }
+  #view :global(.status.live) { color: var(--accent); border-style: solid; }
+  #view :global(.lead) { font-size: 1.1rem; color: var(--muted); max-width: 62ch; }
+  #view :global(.details) { padding-left: 1.1em; color: var(--muted); }
+  #view :global(.note) { font-size: 0.9rem; color: var(--accent-2); margin: 24px 0 10px; }
+  #view :global(.frame) { padding: 0; overflow: hidden; width: min(1100px, calc(100vw - 40px)); margin-left: 50%; transform: translateX(-50%); }
+  #view :global(.frame iframe) { display: block; width: 100%; height: min(78vh, 820px); border: 0; background: #fff; }
+  #view :global(.frame-bar) { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--field-line); }
+  #view :global(.frame-bar span) { font: 0.8rem/1.4 var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #view :global(.frame-bar .button) { padding: 6px 12px; font-size: 0.9rem; flex: none; }
+  #view :global(.frame-bar .close) { display: none; }
+  #view :global(.frame.is-full) { position: fixed; inset: 0; z-index: 1000; width: auto; margin: 0; transform: none; border-radius: 0; display: flex; flex-direction: column; background: var(--bg); }
+  #view :global(.frame.is-full iframe) { flex: 1; height: auto; }
+  #view :global(.frame.is-full .open-full) { display: none; }
+  #view :global(.frame.is-full .close) { display: inline-flex; }
+  :global(body.demo-full) { overflow: hidden; }
+  #view :global(.soon) { margin-top: 24px; }
+  #view :global(.ends) { margin: 4px 0 0; font: 0.8rem/1.4 var(--mono); color: var(--muted); }
+</style>
+
+<script>
+  // Two ways in, both checked here in the browser (see scripts/encrypt-demos.mjs):
+  //   - the admin key opens the list of every demo, and any demo in it;
+  //   - a demo's own password opens that one demo and nothing else.
+  // Either way the browser keeps only non-extractable keys, in IndexedDB, until
+  // Lock is pressed or the next deploy (each deploy uses fresh salts and keys).
+
+  type Sealed = { iv: string; data: string };
+  type Gate = Sealed & { id: string; salt: string };
+  type Manifest = { v: number; iterations: number; admin: Sealed & { salt: string }; gates: Gate[] };
+  type Info = { id: string; name: string; client: string; summary: string; details: string[]; stack: string[]; dataNote: string; expires: string };
+  type AdminEntry = Info & { key: string; hasApp: boolean };
+  type Asset = { f: string; iv: string; len: number; type: string };
+  type Demo = Info & { app: string; assets: Record<string, Asset> };
+  type Access = { kind: 'admin'; demos: AdminEntry[] } | { kind: 'visitor'; id: string; key: CryptoKey };
+  type Saved = { kind: 'admin'; key: CryptoKey } | { kind: 'visitor'; id: string; key: CryptoKey };
+
+  const BASE = '/_private/demos/';
+  const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  const dec = new TextDecoder();
+  const today = () => new Date().toISOString().slice(0, 10);
+  const live = (d: Info) => !d.expires || d.expires > today();
+
+  const locked = document.getElementById('locked')!;
+  const unlocked = document.getElementById('unlocked')!;
+  const view = document.getElementById('view')!;
+  const error = document.getElementById('error')!;
+  const modeLabel = document.getElementById('mode-label')!;
+  const lockButton = document.getElementById('lock') as HTMLButtonElement;
+  const input = document.getElementById('pw') as HTMLInputElement;
+  const form = document.getElementById('unlock') as HTMLFormElement;
+  let manifest: Manifest | null = null;
+  let access: Access | null = null;
+  let urls: string[] = []; // blob: URLs of the demo on screen, freed when it closes
+  let renderToken = 0;
+
+  async function loadManifest() {
+    if (manifest) return manifest;
+    const res = await fetch(BASE + 'manifest.json', { cache: 'no-cache' });
+    if (!res.ok) throw new Error('missing');
+    manifest = (await res.json()) as Manifest;
+    return manifest;
+  }
+
+  // Keys are stored by the salt they belong to, so a new deploy (new salts)
+  // simply finds nothing and shows the lock screen again.
+  const DB = 'demo-keys';
+  function idb<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open(DB, 2);
+      open.onupgradeneeded = () => {
+        if (open.result.objectStoreNames.contains('keys')) open.result.deleteObjectStore('keys');
+        open.result.createObjectStore('keys');
+      };
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const req = fn(open.result.transaction('keys', mode).objectStore('keys'));
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      };
+    });
+  }
+  const saveKey = (salt: string, v: Saved) => idb('readwrite', (s) => s.put(v, salt)).catch(() => {});
+  const loadKey = (salt: string) => idb<Saved | undefined>('readonly', (s) => s.get(salt)).catch(() => undefined);
+  const forgetKeys = () => idb('readwrite', (s) => s.clear()).catch(() => {});
+
+  async function deriveKey(password: string, salt: string, m: Manifest) {
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt: fromB64(salt), iterations: m.iterations, hash: 'SHA-256' },
+      base,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['decrypt'],
+    );
+  }
+
+  const open = (key: CryptoKey, s: Sealed) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(s.iv) }, key, fromB64(s.data));
+  const contentKey = (raw: Uint8Array) => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+
+  async function openAdmin(key: CryptoKey, m: Manifest): Promise<Access> {
+    const list = JSON.parse(dec.decode(await open(key, m.admin))) as { demos: AdminEntry[] };
+    return { kind: 'admin', demos: list.demos.filter(live) };
+  }
+
+  // Each demo has its own salt, so a password is tried against the admin
+  // bundle first, then demo by demo (the one named in the link first).
+  async function check(password: string, m: Manifest, status: (t: string) => void): Promise<{ access: Access; salt: string; saved: Saved }> {
+    const adminKey = await deriveKey(password, m.admin.salt, m);
+    try {
+      return { access: await openAdmin(adminKey, m), salt: m.admin.salt, saved: { kind: 'admin', key: adminKey } };
+    } catch { /* not the admin key */ }
+    const wanted = decodeURIComponent(location.hash.replace(/^#\/?/, ''));
+    const gates = [...m.gates].sort((a, b) => Number(b.id === wanted) - Number(a.id === wanted));
+    for (const [i, g] of gates.entries()) {
+      if (gates.length > 1) status(`Checking… ${i + 1} of ${gates.length}`);
+      try {
+        const raw = new Uint8Array(await open(await deriveKey(password, g.salt, m), g));
+        const key = await contentKey(raw);
+        raw.fill(0);
+        return { access: { kind: 'visitor', id: g.id, key }, salt: g.salt, saved: { kind: 'visitor', id: g.id, key } };
+      } catch { /* not this demo's password */ }
+    }
+    throw new Error('no match');
+  }
+
+  async function loadDemo(id: string, key: CryptoKey): Promise<Demo> {
+    const res = await fetch(`${BASE}${encodeURIComponent(id)}.json`, { cache: 'no-cache' });
+    if (!res.ok) throw new Error('missing');
+    const sealed = (await res.json()) as Sealed;
+    return JSON.parse(dec.decode(await open(key, sealed))) as Demo;
+  }
+
+  // Each file the demo loads (images, data) is its own encrypted blob, fetched
+  // and decrypted only now, and handed to the demo as a blob: URL.
+  async function loadAssets(demo: Demo, key: CryptoKey) {
+    const map: Record<string, string> = {};
+    await Promise.all(
+      Object.entries(demo.assets ?? {}).map(async ([path, a]) => {
+        const res = await fetch(`${BASE}${encodeURIComponent(demo.id)}/${a.f}`, { cache: 'no-cache' });
+        if (!res.ok) throw new Error('missing');
+        const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(a.iv) }, key, await res.arrayBuffer());
+        const u = URL.createObjectURL(new Blob([plain.slice(0, a.len)], { type: a.type }));
+        urls.push(u);
+        map[path] = u;
+      }),
+    );
+    return map;
+  }
+
+  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const tags = (items: string[]) => (items.length ? `<ul class="tags">${items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>` : '');
+  const ends = (d: Info) =>
+    d.expires ? `<p class="ends">Available until ${esc(new Date(d.expires + 'T00:00:00Z').toLocaleDateString(undefined, { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' }))}</p>` : '';
+
+  // Runs first inside the demo: sends the demo's own relative file paths
+  // (snap/x.jpg, data/stores.json) to the decrypted blob: URLs, whether they
+  // appear in the HTML, are set from script, or are fetched.
+  function shim(map: Record<string, string>) {
+    return `(() => {
+  const map = ${JSON.stringify(map)};
+  window.__demoAssets = map;
+  const fix = (u) => {
+    if (typeof u !== 'string' || u.startsWith('blob:') || u.startsWith('data:')) return u;
+    let k = u.replace(/^\\.\\//, '').split('#')[0].split('?')[0];
+    try { k = decodeURI(k); } catch {}
+    return map[k] || map[u] || u;
+  };
+  const attrs = ['src', 'href', 'poster', 'data'];
+  const setAttr = Element.prototype.setAttribute;
+  Element.prototype.setAttribute = function (n, v) {
+    return setAttr.call(this, n, attrs.includes(String(n).toLowerCase()) ? fix(String(v)) : v);
+  };
+  for (const [C, p] of [[HTMLImageElement, 'src'], [HTMLSourceElement, 'src'], [HTMLMediaElement, 'src'], [HTMLScriptElement, 'src'], [HTMLLinkElement, 'href'], [HTMLVideoElement, 'poster']]) {
+    const d = Object.getOwnPropertyDescriptor(C.prototype, p);
+    if (d && d.set) Object.defineProperty(C.prototype, p, { ...d, set(v) { d.set.call(this, fix(String(v))); } });
+  }
+  const f = window.fetch.bind(window);
+  window.fetch = (i, o) => f(typeof i === 'string' ? fix(i) : i, o);
+  const xo = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (m, u, ...r) { return xo.call(this, m, fix(String(u)), ...r); };
+  const fixEl = (el) => {
+    for (const a of attrs) {
+      const v = el.getAttribute && el.getAttribute(a);
+      if (v != null) { const n = fix(v); if (n !== v) setAttr.call(el, a, n); }
+    }
+  };
+  new MutationObserver((list) => {
+    for (const m of list) {
+      if (m.type === 'attributes') fixEl(m.target);
+      else m.addedNodes.forEach((n) => { if (n.nodeType === 1) { fixEl(n); n.querySelectorAll('[src],[href],[poster],[data]').forEach(fixEl); } });
+    }
+  }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: attrs });
+})();`;
+  }
+
+  // The site's policy blocks inline scripts. A decrypted demo's inline scripts
+  // become blob: scripts, its files become blob: URLs, then the whole page
+  // becomes a blob: document in the frame.
+  function demoUrl(html: string, map: Record<string, string>) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const fix = (v: string) => map[v.replace(/^\.\//, '')] ?? v;
+    for (const el of Array.from(doc.querySelectorAll('[src],[href],[poster]'))) {
+      for (const a of ['src', 'href', 'poster']) {
+        const v = el.getAttribute(a);
+        if (v != null) el.setAttribute(a, fix(v));
+      }
+    }
+    const urlFix = (css: string) => css.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g, (m, q, p) => (map[p.replace(/^\.\//, '')] ? `url(${q}${map[p.replace(/^\.\//, '')]}${q})` : m));
+    for (const st of Array.from(doc.querySelectorAll('style'))) st.textContent = urlFix(st.textContent ?? '');
+    for (const el of Array.from(doc.querySelectorAll('[style]'))) el.setAttribute('style', urlFix(el.getAttribute('style') ?? ''));
+    for (const s of Array.from(doc.querySelectorAll('script:not([src])'))) {
+      const type = s.getAttribute('type');
+      if (type && type !== 'module' && !/javascript/i.test(type)) continue; // JSON or template blocks stay as they are
+      const u = URL.createObjectURL(new Blob([s.textContent ?? ''], { type: 'text/javascript' }));
+      urls.push(u);
+      s.textContent = '';
+      s.setAttribute('src', u);
+    }
+    const first = doc.createElement('script');
+    const su = URL.createObjectURL(new Blob([shim(map)], { type: 'text/javascript' }));
+    urls.push(su);
+    first.setAttribute('src', su);
+    doc.head.prepend(first);
+    const u = URL.createObjectURL(new Blob(['<!DOCTYPE html>\n' + doc.documentElement.outerHTML], { type: 'text/html' }));
+    urls.push(u);
+    return u;
+  }
+
+  function freeUrls() {
+    urls.forEach((u) => URL.revokeObjectURL(u));
+    urls = [];
+  }
+
+  function focusHeading() {
+    const h = view.querySelector('h1');
+    if (h) { h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); }
+  }
+
+  // Full screen: the frame covers the whole window with a Close button
+  // that stays in view. Where the browser allows it, it also goes truly
+  // full screen; leaving that (Esc) closes it too.
+  function openFull(box: HTMLElement) {
+    box.classList.add('is-full');
+    document.body.classList.add('demo-full');
+    box.querySelector<HTMLButtonElement>('.close')?.focus();
+    box.requestFullscreen?.().catch(() => { /* the window-sized view is enough */ });
+  }
+
+  function closeFull() {
+    const box = view.querySelector<HTMLElement>('.frame.is-full');
+    document.body.classList.remove('demo-full');
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    if (!box) return;
+    box.classList.remove('is-full');
+    box.querySelector<HTMLButtonElement>('.open-full')?.focus();
+  }
+
+  function onKey(ev: KeyboardEvent) {
+    if (ev.key === 'Escape' && view.querySelector('.frame.is-full')) closeFull();
+  }
+
+  view.addEventListener('click', (ev) => {
+    const t = ev.target as HTMLElement;
+    if (t.closest('.open-full')) openFull(t.closest('.frame') as HTMLElement);
+    else if (t.closest('.close')) closeFull();
+  });
+  document.addEventListener('keydown', onKey);
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement && view.querySelector('.frame.is-full')) closeFull();
+  });
+
+  function demoHtml(demo: Demo, backLink: boolean) {
+    return (
+      (backLink ? '<p><a href="#">← All demos</a></p>' : '') +
+      `<h1>${esc(demo.name)}</h1>` +
+      (demo.client ? `<p class="client">Built for ${esc(demo.client)}</p>` : '') +
+      ends(demo) +
+      (demo.summary ? `<p class="lead">${esc(demo.summary)}</p>` : '') +
+      (demo.details.length ? `<ul class="details">${demo.details.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>` : '') +
+      tags(demo.stack) +
+      (demo.app
+        ? (demo.dataNote ? `<p class="note">${esc(demo.dataNote)}</p>` : '<div style="height:24px"></div>') +
+          `<div class="frame card"><div class="frame-bar"><span>${esc(demo.name)}</span>` +
+          `<button type="button" class="button open-full">Full screen</button>` +
+          `<button type="button" class="button primary close" aria-label="Close full screen">✕ Close</button></div>` +
+          `<iframe title="${esc(demo.name)} demo"></iframe></div>`
+        : '<div class="card soon"><p style="margin:0">This demo is being set up. Check back soon.</p></div>')
+    );
+  }
+
+  async function mountFrame(demo: Demo, key: CryptoKey, token: number) {
+    const frame = view.querySelector('iframe');
+    if (!frame) return;
+    const map = await loadAssets(demo, key);
+    if (token !== renderToken) return;
+    // The demo document is a blob: URL made here, so it shares this page's
+    // origin and Esc pressed inside it can close full screen.
+    frame.addEventListener('load', () => {
+      try { frame.contentWindow?.addEventListener('keydown', onKey); } catch { /* not reachable */ }
+    });
+    frame.src = demoUrl(demo.app, map);
+  }
+
+  function listHtml(demos: AdminEntry[]) {
+    if (!demos.length) return '<h1>All demos</h1><p class="muted">No demos yet.</p>';
+    return (
+      '<h1>All demos</h1><p class="muted">Each demo also has its own password, which opens only that demo.</p><ul class="demo-list">' +
+      demos
+        .map((d) =>
+          `<li class="card"><a href="#/${encodeURIComponent(d.id)}"><div class="row"><h2>${esc(d.name)}</h2>` +
+          `<span class="status${d.hasApp ? ' live' : ''}">${d.hasApp ? 'Open' : 'Coming soon'}</span></div>` +
+          (d.client ? `<p class="client">Built for ${esc(d.client)}</p>` : '') +
+          (d.summary ? `<p style="margin:0">${esc(d.summary)}</p>` : '') +
+          ends(d) +
+          `</a>${tags(d.stack)}</li>`)
+        .join('') +
+      '</ul>'
+    );
+  }
+
+  const unavailable = () => {
+    view.innerHTML = '<h1>Demo unavailable</h1><p class="muted">This demo couldn’t be loaded. It may have been updated or taken down: lock and unlock again.</p>';
+  };
+
+  async function render(moveFocus = true) {
+    const token = ++renderToken;
+    closeFull();
+    freeUrls();
+    if (!access) return;
+    let demo: Demo | null = null;
+    let key: CryptoKey | null = null;
+    try {
+      if (access.kind === 'visitor') {
+        key = access.key;
+        demo = await loadDemo(access.id, key);
+      } else {
+        const id = decodeURIComponent(location.hash.replace(/^#\/?/, ''));
+        const entry = access.demos.find((d) => d.id === id);
+        if (entry) {
+          key = await contentKey(fromB64(entry.key));
+          demo = await loadDemo(entry.id, key);
+        }
+      }
+    } catch {
+      if (token === renderToken) unavailable();
+      return;
+    }
+    if (token !== renderToken) return; // a newer view was asked for meanwhile
+    if (demo && !live(demo)) {
+      view.innerHTML = '<h1>This demo has ended</h1><p class="muted">It’s no longer available.</p>';
+    } else if (demo && key) {
+      view.innerHTML = demoHtml(demo, access.kind === 'admin');
+      document.title = `${demo.name} · Demos`;
+      if (demo.app) mountFrame(demo, key, token).catch(() => { if (token === renderToken) unavailable(); });
+    } else if (access.kind === 'admin') {
+      view.innerHTML = listHtml(access.demos);
+      document.title = 'Demos';
+    }
+    window.scrollTo(0, 0);
+    if (moveFocus) focusHeading();
+  }
+
+  async function show(a: Access, moveFocus = true) {
+    access = a;
+    const admin = a.kind === 'admin';
+    modeLabel.textContent = admin ? 'Demos · admin' : 'Demos · private';
+    lockButton.textContent = admin ? 'Lock this device' : 'Lock';
+    if (!admin && location.hash) history.replaceState(null, '', location.pathname);
+    locked.hidden = true;
+    unlocked.hidden = false;
+    await render(moveFocus);
+  }
+
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    error.hidden = true;
+    const button = form.querySelector('button')!;
+    const done = () => { button.disabled = false; button.textContent = 'Unlock'; };
+    button.disabled = true;
+    button.textContent = 'Unlocking…';
+    let m: Manifest;
+    try {
+      m = await loadManifest();
+    } catch {
+      error.textContent = 'There are no demos to unlock here.';
+      error.hidden = false;
+      done();
+      return;
+    }
+    try {
+      const found = await check(input.value, m, (t) => { button.textContent = t; });
+      await saveKey(found.salt, found.saved);
+      input.value = '';
+      await show(found.access);
+    } catch {
+      error.textContent = 'That password didn’t work.';
+      error.hidden = false;
+      input.focus();
+    } finally {
+      done();
+    }
+  });
+
+  lockButton.addEventListener('click', async () => {
+    renderToken++;
+    closeFull();
+    await forgetKeys();
+    freeUrls();
+    access = null;
+    view.innerHTML = '';
+    history.replaceState(null, '', location.pathname);
+    document.title = 'Demos';
+    unlocked.hidden = true;
+    locked.hidden = false;
+    input.focus();
+  });
+
+  window.addEventListener('hashchange', () => { if (access?.kind === 'admin') render(); });
+
+  // Stay unlocked across reloads until the next deploy.
+  (async () => {
+    try {
+      const m = await loadManifest();
+      const admin = await loadKey(m.admin.salt);
+      if (admin?.kind === 'admin') return await show(await openAdmin(admin.key, m), false);
+      for (const g of m.gates) {
+        const saved = await loadKey(g.salt);
+        if (saved?.kind === 'visitor' && saved.id === g.id) return await show({ kind: 'visitor', id: g.id, key: saved.key }, false);
+      }
+      await forgetKeys(); // only keys from older deploys are left
+    } catch {
+      forgetKeys();
+    }
+  })();
+</script>

@@ -5,27 +5,38 @@ import Header from '../components/Header.astro';
 import Footer from '../components/Footer.astro';
 import Scene from '../components/Scene.astro';
 import { site } from '../data/site';
+import { demoHosts } from '../data/demoHosts';
 
 interface Props {
   title?: string;
   description?: string;
   noindex?: boolean;
+  /**
+   * Only for /demos/: lets the page run decrypted demo apps. Each app runs as a
+   * blob: document made in the browser, with its scripts as blob: scripts, and
+   * may use the outside services listed in src/data/demoHosts.ts.
+   */
+  demos?: boolean;
 }
 
-const { title, description = site.description, noindex = false } = Astro.props;
+const { title, description = site.description, noindex = false, demos = false } = Astro.props;
 const fullTitle = title ? `${title} · ${site.name}` : `${site.name} · ${site.domain}`;
 const canonical = new URL(Astro.url.pathname, Astro.site);
 const ogImage = new URL('/og.png', Astro.site);
 
 // Production only: the dev server injects inline scripts this would block.
-// Everything the site loads is self-hosted, so it can be strict.
+// Everything the site loads is self-hosted, so it can be strict. The /demos/
+// page is the one exception, and only for what its demos need.
+const extra = (list: string[]) => (demos ? list : []);
+const src = (name: string, base: string[], more: string[] = []) => [name, ...base, ...extra(more)].join(' ');
 const csp = [
   "default-src 'self'",
-  "script-src 'self'",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
-  "font-src 'self'",
-  "connect-src 'self'",
+  src('script-src', ["'self'"], ['blob:', ...demoHosts.script]),
+  ...(demos ? ["frame-src 'self' blob:", "worker-src 'self' blob:", "media-src 'self' blob:"] : []),
+  src('style-src', ["'self'", "'unsafe-inline'"], demoHosts.style),
+  src('img-src', ["'self'", 'data:'], ['blob:', ...demoHosts.img]),
+  src('font-src', ["'self'"], ['data:', ...demoHosts.font]),
+  src('connect-src', ["'self'"], ['blob:', ...demoHosts.connect]),
   "base-uri 'none'",
   "form-action 'none'",
   "object-src 'none'",

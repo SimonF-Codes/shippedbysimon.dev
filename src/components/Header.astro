@@ -2,10 +2,13 @@
 const nav = [
   { href: '/', label: 'About' },
   { href: '/projects/', label: 'Projects' },
+  { href: '/demos/', label: 'Demos' },
   { href: '/resume/', label: 'Résumé' },
   { href: '/blog/', label: 'Blog' },
 ];
 const path = Astro.url.pathname.replace(/\/?$/, '/');
+// A demo page keeps "Demos" highlighted.
+const current = (href: string) => path === href || (href === '/demos/' && path.startsWith('/demos/'));
 ---
 
 <header>
@@ -19,7 +22,7 @@ const path = Astro.url.pathname.replace(/\/?$/, '/');
     </a>
     <nav aria-label="Main">
       {nav.map((item) => (
-        <a href={item.href} aria-current={path === item.href ? 'page' : undefined}>{item.label}</a>
+        <a href={item.href} aria-current={current(item.href) ? 'page' : undefined}>{item.label}</a>
       ))}
     </nav>
   </div>

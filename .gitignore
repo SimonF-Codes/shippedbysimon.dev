@@ -6,6 +6,8 @@ dist/
 .env
 .env.*
 !.env.1password
+!.env.demos.1password
 blog-drafts/
 # Built by the deploy workflow from the private drafts repo
 src/data/blog.enc.json
+public/_private/
