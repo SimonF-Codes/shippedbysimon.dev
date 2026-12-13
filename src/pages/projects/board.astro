@@ -1,0 +1,347 @@
+---
+import Base from '../../layouts/Base.astro';
+---
+
+<!-- One board per project. Nothing about any project is in this page: after the admin key opens
+     the private list, tickets are read from and saved to the private site-data repo through
+     GitHub's API, with the token kept on this device (sealed under the admin key). -->
+<Base title="Boards" description="Private." noindex connect={['https://api.github.com']}>
+  <section id="b-lock" class="center" hidden>
+    <div class="card narrow">
+      <p class="eyebrow">Boards</p>
+      <h1>Private</h1>
+      <form id="b-unlock" autocomplete="off">
+        <label for="b-pw" class="sr-only">Admin key</label>
+        <input id="b-pw" type="password" placeholder="Admin key" required autocomplete="current-password" />
+        <button class="button primary" type="submit">Unlock</button>
+      </form>
+      <p id="b-lock-msg" class="msg" role="status"></p>
+    </div>
+  </section>
+
+  <section id="b-token" class="center" hidden>
+    <div class="card narrow">
+      <p class="eyebrow">Boards</p>
+      <h1>Add this device's GitHub token</h1>
+      <p class="muted">Paste the fine-grained token from 1Password. It's kept on this device only, sealed under the admin key, and used to read and save the boards.</p>
+      <form id="b-token-form" autocomplete="off">
+        <label for="b-tok" class="sr-only">GitHub token</label>
+        <input id="b-tok" type="password" placeholder="github_pat_…" required spellcheck="false" />
+        <button class="button primary" type="submit">Save</button>
+      </form>
+      <p id="b-token-msg" class="msg" role="status"></p>
+    </div>
+  </section>
+
+  <section id="b-board" hidden>
+    <div class="b-bar">
+      <label class="b-pick"><span class="sr-only">Project</span><select id="b-project"></select></label>
+      <label class="b-pick" id="b-part-wrap" hidden><span class="sr-only">Part</span><select id="b-part"></select></label>
+      <span class="b-state" id="b-state" data-s="saved">Saved</span>
+      <span class="b-actions">
+        <button class="button" type="button" id="b-new">New ticket</button>
+        <button class="button" type="button" id="b-bug">Report a bug</button>
+        <button class="button" type="button" id="b-lock-btn">Lock</button>
+      </span>
+    </div>
+    <p id="b-msg" class="msg" role="status"></p>
+    <div id="b-columns" class="b-columns"></div>
+  </section>
+
+  <dialog id="b-dialog" class="b-dialog"><form method="dialog" id="b-form"></form></dialog>
+</Base>
+
+<style>
+  .center { display: grid; place-items: center; min-height: 50vh; }
+  .narrow { max-width: 460px; width: 100%; padding: 30px 26px; }
+  .narrow h1 { font-size: 1.6rem; }
+  form#b-unlock, form#b-token-form { display: flex; gap: 10px; margin-top: 16px; }
+  input, select, textarea { padding: 8px 10px; border-radius: 10px; border: 1px solid var(--field-line); background: var(--bg); color: var(--text); font: inherit; min-width: 0; }
+  #b-unlock input, #b-token-form input { flex: 1; }
+  .msg { margin: 10px 0 0; color: var(--muted); font-size: 0.92rem; }
+  .b-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .b-actions { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+  .b-state { font: 600 0.72rem/1 var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .b-state[data-s='error'] { color: var(--danger); }
+  .b-columns { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(230px, 1fr); gap: 12px; overflow-x: auto; margin: 20px calc(50% - 50vw + 20px) 0; padding-bottom: 12px; }
+  .b-columns :global(.col) { background: color-mix(in srgb, var(--text) 4%, transparent); border-radius: 12px; padding: 10px; min-height: 160px; display: flex; flex-direction: column; gap: 8px; }
+  .b-columns :global(.col.drop) { outline: 2px dashed var(--accent); }
+  .b-columns :global(.col h2) { margin: 0 0 4px; font-size: 0.82rem; font-family: var(--mono); text-transform: uppercase; letter-spacing: 0.06em; display: flex; justify-content: space-between; color: var(--muted); }
+  .b-columns :global(.col h2 .over) { color: var(--danger); }
+  .b-columns :global(.t) { text-align: left; background: var(--bg); border: 1px solid var(--field-line); border-radius: 10px; padding: 8px 10px; color: var(--text); font: inherit; cursor: pointer; display: flex; flex-direction: column; gap: 4px; }
+  .b-columns :global(.t:hover) { border-color: var(--accent); }
+  .b-columns :global(.t .id) { font: 0.72rem/1 var(--mono); color: var(--muted); display: flex; gap: 6px; }
+  .b-columns :global(.t .bug) { color: var(--danger); }
+  .b-columns :global(.t b) { font-weight: 600; font-size: 0.95rem; }
+  .b-dialog { max-width: 640px; width: calc(100vw - 32px); border: 1px solid var(--field-line); border-radius: 14px; background: var(--bg); color: var(--text); padding: 22px; }
+  .b-dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+  .b-dialog :global(.f) { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; font-size: 0.9rem; }
+  .b-dialog :global(.row2) { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+  .b-dialog :global(textarea) { min-height: 90px; resize: vertical; }
+  .b-dialog :global(.acts) { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; flex-wrap: wrap; }
+  .b-dialog :global(.hist) { font: 0.75rem/1.5 var(--mono); color: var(--muted); }
+  .b-dialog :global(.err) { color: var(--danger); }
+  .b-dialog :global(img) { max-width: 100%; border-radius: 8px; }
+</style>
+
+<script>
+  import { savedProjects, unlock, lock, vault } from '../../scripts/private.js';
+  import { githubStore } from '../../scripts/store/github.js';
+  import { createSaver, idbOutbox } from '../../scripts/store/saver.js';
+  import { COLUMNS, TYPES, PRIORITIES, SIZES, SEVERITIES, parseTicket, serializeTicket, moveTicket, nextId, ticketPath, bugTicket } from '../../scripts/store/tickets.js';
+
+  const DATA = { owner: 'SimonF-Codes', repo: 'site-data', branch: 'main' };
+  const $ = (id: string) => document.getElementById(id) as any;
+  const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const today = () => new Date().toISOString().slice(0, 10);
+  const STATE: Record<string, string> = { saved: 'Saved', dirty: 'Unsaved', saving: 'Saving…', offline: 'Offline, will save', error: "Couldn't save" };
+
+  let projects: any[] = [];
+  let project: any = null;
+  let tickets: any[] = [];
+  let store: any = null;
+  let saver: any = null;
+
+  function screen(name: 'lock' | 'token' | 'board') {
+    $('b-lock').hidden = name !== 'lock';
+    $('b-token').hidden = name !== 'token';
+    $('b-board').hidden = name !== 'board';
+  }
+
+  async function start() {
+    const saved = await savedProjects();
+    if (!saved) return screen('lock');
+    projects = saved.filter((p: any) => p.board && p.prefix);
+    if (!(await vault.token())) return screen('token');
+    store = githubStore({ ...DATA, token: () => vault.token(), prefixes: ['projects/', 'uploads/'] });
+    saver = createSaver({
+      store,
+      outbox: idbOutbox('boards', 'site-outbox'),
+      message: (paths: string[]) => `Board: ${paths.map((p) => p.split('/').pop()!.replace(/\.md$/, '')).join(', ')}`,
+      onState: (s: string, e: any) => {
+        $('b-state').dataset.s = s;
+        $('b-state').textContent = STATE[s] + (s === 'error' && e?.message ? `: ${e.message}` : '');
+      },
+    });
+    screen('board');
+    $('b-project').innerHTML = projects.map((p) => `<option value="${esc(p.slug)}">${esc(p.name)}</option>`).join('');
+    const want = decodeURIComponent(location.hash.slice(1));
+    await openProject(projects.find((p) => p.slug === want) || projects[0]);
+  }
+
+  async function openProject(p: any) {
+    project = p;
+    if (!p) {
+      $('b-msg').textContent = 'No boards yet: add a board and a prefix to a project in the private project list.';
+      return;
+    }
+    history.replaceState(null, '', `#${p.slug}`);
+    $('b-project').value = p.slug;
+    $('b-part-wrap').hidden = !p.parts.length;
+    $('b-part').innerHTML = `<option value="">All parts</option>` + p.parts.map((x: string) => `<option>${esc(x)}</option>`).join('');
+    $('b-msg').textContent = 'Loading…';
+    try {
+      const files = (await store.list(`projects/${p.board}/tickets`)).filter((f: any) => f.type === 'file' && /\.md$/.test(f.name));
+      tickets = [];
+      for (const f of files) {
+        const waiting = saver.peek(f.path);
+        const text = waiting?.text ?? (await store.read(f.path))?.text;
+        if (text) tickets.push({ ...parseTicket(text), id: f.name.replace(/\.md$/, '') });
+      }
+      $('b-msg').textContent = '';
+    } catch (e: any) {
+      $('b-msg').textContent = e.code === 'auth' ? "GitHub didn't accept this device's token. Check that it covers site-data and hasn't expired." : `Couldn't load the board: ${e.message}`;
+      tickets = [];
+    }
+    render();
+  }
+
+  function render() {
+    const part = $('b-part').value;
+    const shown = tickets.filter((t) => !part || t.part === part);
+    $('b-columns').innerHTML = COLUMNS.map((c: any) => {
+      const here = shown.filter((t) => t.column === c.id);
+      const n = tickets.filter((t) => t.column === c.id).length;
+      return `<section class="col" data-col="${c.id}"><h2>${esc(c.name)}<span class="${c.wip && n > c.wip ? 'over' : ''}">${n}${c.wip ? `/${c.wip}` : ''}</span></h2>${here
+        .map((t) => `<button class="t" type="button" draggable="true" data-id="${esc(t.id)}"><span class="id">${esc(t.id)}${t.type === 'bug' ? `<span class="bug">bug · ${esc(t.severity)}</span>` : ''}${t.priority !== 'medium' ? `<span>${esc(t.priority)}</span>` : ''}</span><b>${esc(t.title)}</b></button>`)
+        .join('')}</section>`;
+    }).join('');
+  }
+
+  function save(t: any) {
+    const i = tickets.findIndex((x) => x.id === t.id);
+    if (i >= 0) tickets[i] = t;
+    else tickets.push(t);
+    saver.put(ticketPath(project.board, t.id), serializeTicket(t));
+    render();
+  }
+
+  function move(t: any, to: string) {
+    let approved = false;
+    if (to === 'deployment') approved = confirm(`Approve ${t.id} for deployment?`);
+    const reason = to === 'canceled' ? prompt("Why is it canceled? (won't do, duplicate, can't reproduce, plus a line)") || '' : '';
+    const r = moveTicket(t, to, { tickets, approved, reason, today: today() });
+    if (!r.ok) {
+      $('b-msg').textContent = r.reason;
+      return false;
+    }
+    $('b-msg').textContent = '';
+    save(r.ticket);
+    return true;
+  }
+
+  // ---------- editing ----------
+  const opt = (list: string[], v: string) => list.map((x) => `<option${x === v ? ' selected' : ''}>${esc(x)}</option>`).join('');
+  function editor(t: any, isNew = false) {
+    const d = $('b-dialog');
+    const f = $('b-form');
+    const bug = t.type === 'bug';
+    f.innerHTML = `
+      <p class="eyebrow">${esc(t.id)}${isNew ? ' · new' : ''}</p>
+      <label class="f">Title<input name="title" value="${esc(t.title === 'Untitled' ? '' : t.title)}" required></label>
+      <div class="row2">
+        <label class="f">Type<select name="type">${opt(TYPES, t.type)}</select></label>
+        <label class="f">Column<select name="column">${COLUMNS.map((c: any) => `<option value="${c.id}"${c.id === t.column ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+        <label class="f">Priority<select name="priority">${opt(PRIORITIES, t.priority)}</select></label>
+        <label class="f">Size<select name="size"><option value=""></option>${opt(SIZES, t.size)}</select></label>
+        ${project.parts.length ? `<label class="f">Part<select name="part"><option value=""></option>${opt(project.parts, t.part || '')}</select></label>` : ''}
+        ${bug ? `<label class="f">Severity<select name="severity">${opt(SEVERITIES, t.severity)}</select></label>` : ''}
+      </div>
+      <label class="f">Labels (comma separated)<input name="labels" value="${esc(t.labels.join(', '))}"></label>
+      <label class="f">Acceptance criteria (one per line)<textarea name="acceptance">${esc(t.acceptance.join('\n'))}</textarea></label>
+      ${bug ? `<label class="f">Steps to reproduce (one per line)<textarea name="steps">${esc((t.steps || []).join('\n'))}</textarea></label>
+      <div class="row2"><label class="f">Expected<input name="expected" value="${esc(t.expected || '')}"></label><label class="f">Actual<input name="actual" value="${esc(t.actual || '')}"></label></div>
+      <label class="f">Where (device, browser, version)<input name="environment" value="${esc(t.environment || '')}"></label>` : ''}
+      <label class="f">Description<textarea name="body">${esc(t.body)}</textarea></label>
+      <div class="row2"><label class="f">Branch<input name="branch" value="${esc(t.branch || '')}"></label><label class="f">Pull request<input name="pr" value="${esc(t.pr || '')}" type="url"></label></div>
+      ${t.screenshot ? `<p class="f">Screenshot<img data-file="${esc(t.screenshot)}" alt="Screenshot for ${esc(t.id)}"></p>` : ''}
+      ${t.history.length ? `<p class="hist">${t.history.map(esc).join('<br>')}</p>` : ''}
+      <p class="err" role="alert"></p>
+      <div class="acts"><button class="button" value="cancel" formnovalidate>Close</button><button class="button primary" value="save">Save</button></div>`;
+    const img = f.querySelector('img[data-file]');
+    if (img) store.readBytes(img.dataset.file).then((r: any) => r && (img.src = URL.createObjectURL(new Blob([r.bytes], { type: 'image/png' })))).catch(() => {});
+    f.type.addEventListener('change', () => {
+      Object.assign(t, collect(f));
+      t.type = f.type.value;
+      editor(t, isNew);
+    });
+    d.onclose = () => {
+      if (d.returnValue !== 'save') return;
+      const next = { ...t, ...collect(f) };
+      const to = next.column;
+      next.column = t.column;
+      if (isNew) next.column = 'triage';
+      if (isNew || next.column === to) save(next);
+      else if (!move(next, to)) save(next); // keeps the edits, stays in its column
+    };
+    d.showModal();
+  }
+  function collect(f: any) {
+    const g = (n: string) => (f[n] ? String(f[n].value).trim() : undefined);
+    const lines = (n: string) => (f[n] ? String(f[n].value).split('\n').map((s) => s.trim()).filter(Boolean) : undefined);
+    const out: any = { title: g('title'), type: g('type'), column: g('column'), priority: g('priority'), size: g('size'), labels: (g('labels') || '').split(',').map((s) => s.trim()).filter(Boolean), acceptance: lines('acceptance'), body: f.body.value, branch: g('branch'), pr: g('pr') };
+    for (const k of ['part', 'severity', 'expected', 'actual', 'environment']) if (f[k]) out[k] = g(k);
+    if (f.steps) out.steps = lines('steps');
+    return out;
+  }
+
+  // ---------- Report a bug: title, note, severity, optional screenshot, into Triage ----------
+  function bugForm() {
+    const d = $('b-dialog');
+    const f = $('b-form');
+    f.innerHTML = `
+      <p class="eyebrow">Report a bug · ${esc(project.name)}</p>
+      <label class="f">What went wrong<input name="title" required></label>
+      <div class="row2"><label class="f">Severity<select name="severity">${opt(SEVERITIES, 'major')}</select></label>
+      ${project.parts.length ? `<label class="f">Part<select name="part"><option value=""></option>${opt(project.parts, '')}</select></label>` : ''}</div>
+      <label class="f">Page or place<input name="place" placeholder="Where it happened"></label>
+      <label class="f">Note<textarea name="note"></textarea></label>
+      <label class="f">Screenshot (optional)<input name="shot" type="file" accept="image/png,image/jpeg,image/webp"></label>
+      <p class="err" role="alert"></p>
+      <div class="acts"><button class="button" value="cancel" formnovalidate>Cancel</button><button class="button primary" value="file">File it</button></div>`;
+    d.onclose = async () => {
+      if (d.returnValue !== 'file') return;
+      const id = nextId(project.prefix, tickets.map((t) => t.id));
+      let screenshot = '';
+      const file = f.shot.files?.[0];
+      if (file) {
+        if (file.size > 5 * 1024 * 1024) return ($('b-msg').textContent = 'Screenshots are limited to 5 MB.');
+        const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[file.type as string];
+        if (!ext) return ($('b-msg').textContent = 'Screenshots can be PNG, JPEG or WebP.');
+        screenshot = `uploads/${project.board}/${id}.${ext}`;
+        await store.commit([{ path: screenshot, bytes: new Uint8Array(await file.arrayBuffer()) }], `Board: screenshot for ${id}`);
+      }
+      const t = bugTicket({ id, title: f.title.value.trim(), note: f.note.value, severity: f.severity.value, page: f.place.value.trim(), device: navigator.userAgent.slice(0, 120), screenshot, today: today() });
+      if (f.part?.value) t.part = f.part.value;
+      save(t);
+      $('b-msg').textContent = `Filed ${id} in Triage.`;
+    };
+    d.showModal();
+  }
+
+  // ---------- events ----------
+  $('b-unlock').addEventListener('submit', async (e: Event) => {
+    e.preventDefault();
+    $('b-lock-msg').textContent = 'Checking…';
+    try {
+      await unlock($('b-pw').value);
+      $('b-pw').value = '';
+      $('b-lock-msg').textContent = '';
+      start();
+    } catch {
+      $('b-lock-msg').textContent = "That key didn't open it.";
+    }
+  });
+  $('b-token-form').addEventListener('submit', async (e: Event) => {
+    e.preventDefault();
+    try {
+      await vault.setToken($('b-tok').value);
+      $('b-tok').value = '';
+      start();
+    } catch (err: any) {
+      $('b-token-msg').textContent = err.message;
+    }
+  });
+  $('b-project').addEventListener('change', async () => {
+    await saver.flush().catch(() => {});
+    openProject(projects.find((p) => p.slug === $('b-project').value));
+  });
+  $('b-part').addEventListener('change', render);
+  $('b-new').addEventListener('click', () => editor({ ...parseTicket(''), id: nextId(project.prefix, tickets.map((t) => t.id)), column: 'triage', history: [`${today()} triage`] }, true));
+  $('b-bug').addEventListener('click', bugForm);
+  $('b-lock-btn').addEventListener('click', async () => {
+    await saver?.flush().catch(() => {});
+    await lock();
+    location.reload();
+  });
+  $('b-columns').addEventListener('click', (e: Event) => {
+    const b = (e.target as HTMLElement).closest('.t') as HTMLElement | null;
+    const t = b && tickets.find((x) => x.id === b.dataset.id);
+    if (t) editor({ ...t });
+  });
+  let dragging = '';
+  $('b-columns').addEventListener('dragstart', (e: DragEvent) => (dragging = ((e.target as HTMLElement).closest('.t') as HTMLElement)?.dataset.id || ''));
+  $('b-columns').addEventListener('dragover', (e: DragEvent) => {
+    const col = (e.target as HTMLElement).closest('.col');
+    if (col && dragging) {
+      e.preventDefault();
+      col.classList.add('drop');
+    }
+  });
+  $('b-columns').addEventListener('dragleave', (e: DragEvent) => (e.target as HTMLElement).closest('.col')?.classList.remove('drop'));
+  $('b-columns').addEventListener('drop', (e: DragEvent) => {
+    const col = (e.target as HTMLElement).closest('.col') as HTMLElement | null;
+    col?.classList.remove('drop');
+    const t = tickets.find((x) => x.id === dragging);
+    dragging = '';
+    if (col && t) move(t, col.dataset.col!);
+  });
+  addEventListener('beforeunload', (e) => {
+    if (saver?.pending().length) {
+      saver.flush().catch(() => {});
+      e.preventDefault();
+    }
+  });
+
+  start();
+</script>

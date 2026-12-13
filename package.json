@@ -15,7 +15,8 @@
     "blog:encrypt:op": "op run --env-file=.env.1password -- node scripts/encrypt-blog.mjs",
     "demos:encrypt": "node scripts/encrypt-demos.mjs",
     "demos:encrypt:op": "op run --env-file=.env.demos.1password -- node scripts/encrypt-demos.mjs",
-    "blog:publish": "git -C blog-drafts push && gh workflow run deploy.yml -R SimonF-Codes/shippedbysimon.dev"
+    "blog:publish": "git -C blog-drafts push && gh workflow run deploy.yml -R SimonF-Codes/shippedbysimon.dev",
+    "projects:encrypt": "node scripts/encrypt-projects.mjs"
   },
   "dependencies": {
     "@fontsource-variable/sora": "5.3.0",

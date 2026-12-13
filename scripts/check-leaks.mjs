@@ -34,7 +34,7 @@ async function* files(dir) {
 const needles = markers.map((m) => ({ m, lower: Buffer.from(m.toLowerCase(), 'utf8') }));
 // Encrypted files are random-looking base64 and bytes, where a short word can
 // turn up by chance. They're checked for the longer markers only.
-const ENCRYPTED = /^_private[\\/]/;
+const ENCRYPTED = /^(_private[\\/]|projects[\\/]design-museum[\\/](m[\\/]|[^\\/]+\.sealed\.json$))/;
 const LONG = 10;
 let found = 0;
 let checked = 0;

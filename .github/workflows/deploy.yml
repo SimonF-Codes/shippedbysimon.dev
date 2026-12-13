@@ -44,6 +44,7 @@ jobs:
     env:
       # The gate (gate/, docs/private-content.md) is on once its Cloudflare secret exists.
       GATE_ON: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && 'yes' || '' }}
+      HAS_MUSEUM: ${{ secrets.MUSEUM_DEPLOY_KEY != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -69,14 +70,42 @@ jobs:
           DEMOS_ADMIN_KEY: ${{ secrets.DEMOS_ADMIN_KEY }}
           DEMO_01_PASSWORD: ${{ secrets.DEMO_01_PASSWORD }}
           DEMOS_MARKERS_FILE: ${{ runner.temp }}/demo-markers.txt
+      # The private project list and which projects have boards (opened with the admin key).
+      - name: Seal the private project list
+        run: npm run projects:encrypt
+        env:
+          DEMOS_ADMIN_KEY: ${{ secrets.DEMOS_ADMIN_KEY }}
+          DEMOS_MARKERS_FILE: ${{ runner.temp }}/demo-markers.txt
+      # The design museum, a private project at /projects/design-museum/. Its private repo is read
+      # with a read-only deploy key; its data and pictures are sealed with the admin key while it
+      # builds, and its private names join the leak check. Skipped until the key exists. With the
+      # gate on, it's built to read its sealed files from the gate.
+      - name: Check out the museum
+        if: env.HAS_MUSEUM == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: SimonF-Codes/design-museum
+          ssh-key: ${{ secrets.MUSEUM_DEPLOY_KEY }}
+          path: .museum
+          persist-credentials: false
+      - name: Build and seal the museum
+        if: env.HAS_MUSEUM == 'true'
+        working-directory: .museum/viewer
+        run: |
+          npm ci
+          npm run build
+          node scripts/markers.mjs >> "$RUNNER_TEMP/demo-markers.txt"
+        env:
+          MUSEUM_PASSWORD: ${{ secrets.DEMOS_ADMIN_KEY }}
+          VITE_GATE_URL: ${{ env.GATE_ON == 'yes' && vars.GATE_URL || '' }}
       - name: Gate tests
         if: env.GATE_ON == 'yes'
         run: npm --prefix gate test
-      # Moves the sealed demos behind the gate and deploys it (on main; other
-      # branches only check that it builds). Same demo secrets as the step above.
-      - name: Put the demos behind the gate
+      # Moves the sealed demos, project list and museum data behind the gate and deploys it (on
+      # main; other branches only check that it builds). Same secrets as the steps above.
+      - name: Put the private files behind the gate
         if: env.GATE_ON == 'yes'
-        run: node scripts/gate-deploy.mjs
+        run: node scripts/gate-deploy.mjs ${{ env.HAS_MUSEUM == 'true' && '--museum .museum/viewer/dist' || '' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -90,6 +119,9 @@ jobs:
       - run: npm run build
         env:
           PUBLIC_GATE_URL: ${{ env.GATE_ON == 'yes' && vars.GATE_URL || '' }}
+      - name: Add the museum to the site
+        if: env.HAS_MUSEUM == 'true'
+        run: node scripts/add-museum.mjs .museum/viewer/dist dist/projects/design-museum && rm -rf .museum
       - name: Check the built site for private text
         run: node scripts/check-leaks.mjs "$RUNNER_TEMP/demo-markers.txt" dist
       - name: Check no sealed demos are left on Pages once the gate holds them

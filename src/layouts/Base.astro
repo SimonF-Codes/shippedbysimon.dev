@@ -19,9 +19,16 @@ interface Props {
    * may use the outside services listed in src/data/demoHosts.ts.
    */
   demos?: boolean;
+  /**
+   * Only for the unlocked project board: the one outside service it talks to
+   * (GitHub's API, where the private board data lives). Keep this list short.
+   */
+  connect?: string[];
 }
 
-const { title, description = site.description, noindex = false, demos = false } = Astro.props;
+const { title, description = site.description, noindex = false, demos = false, connect = [] } = Astro.props;
+const CONNECT_OK = new Set(['https://api.github.com']);
+for (const c of connect) if (!CONNECT_OK.has(c)) throw new Error(`Base.astro: ${c} isn't an allowed connect-src host.`);
 const fullTitle = title ? `${title} · ${site.name}` : `${site.name} · ${site.domain}`;
 const canonical = new URL(Astro.url.pathname, Astro.site);
 const ogImage = new URL('/og.png', Astro.site);
@@ -38,9 +45,9 @@ const csp = [
   src('script-src', ["'self'"], ['blob:', ...demoHosts.script]),
   ...(demos ? ["frame-src 'self' blob:", "worker-src 'self' blob:", "media-src 'self' blob:"] : []),
   src('style-src', ["'self'", "'unsafe-inline'"], demoHosts.style),
-  src('img-src', ["'self'", 'data:'], ['blob:', ...demoHosts.img]),
+  [src('img-src', ["'self'", 'data:'], ['blob:', ...demoHosts.img]), ...(connect.length && !demos ? ['blob:'] : [])].join(' '),
   src('font-src', ["'self'"], ['data:', ...demoHosts.font]),
-  src('connect-src', ["'self'"], ['blob:', ...gate, ...demoHosts.connect]),
+  [src('connect-src', ["'self'", ...gate], ['blob:', ...demoHosts.connect]), ...connect].join(' '),
   "base-uri 'none'",
   "form-action 'none'",
   "object-src 'none'",
