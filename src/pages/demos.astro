@@ -79,6 +79,9 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
   #view :global(.demo-list a) { color: var(--text); text-decoration: none; display: flex; flex-direction: column; gap: 8px; }
   #view :global(.demo-list a:hover h2) { color: var(--accent); }
   #view :global(.demo-list h2) { margin: 0; font-size: 1.12rem; }
+  #view :global(.demo-list li) { position: relative; }
+  #view :global(.demo-list li > .admin-menu) { position: absolute; top: 14px; right: 14px; }
+  #view :global(.demo-list li:has(> .admin-menu) .row) { padding-right: 52px; }
   #view :global(.row) { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
   #view :global(.client) { margin: 0; font: 0.8rem/1.4 var(--mono); color: var(--accent-2); }
   #view :global(.status) { flex: none; font: 600 0.7rem/1 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; padding: 5px 8px; border-radius: 6px; border: 1px dashed currentColor; color: var(--muted); }
@@ -105,6 +108,7 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
   import { agreed, accepted, resetAgree } from '../scripts/terms';
 
   import { unlockFromAccount, signOut, enabled } from '../scripts/auth.js';
+  import { adminSettings, adminCards } from '../scripts/admin-view.js';
   // Two ways in, both checked here in the browser (see scripts/encrypt-demos.mjs):
   //   - the admin key opens the list of every demo, and any demo in it;
   //   - a demo's own password opens that one demo and nothing else.
@@ -437,12 +441,12 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
   function listHtml(demos: AdminEntry[]) {
     if (!demos.length) return `<h1>All demos</h1><p class="muted">No demos yet.${GATE ? ' <a href="#/_log">Access log</a>' : ''}</p>`;
     return (
-      '<h1>All demos</h1><p class="muted">Each demo also has its own password, which opens only that demo.' +
+      '<h1>All demos</h1><p class="muted">Each demo is shared by email invite.' +
       (GATE ? ' <a href="#/_log">Access log</a>' : '') +
-      '</p><ul class="demo-list">' +
+      '</p><div id="admin-bar" class="admin-bar"></div><ul class="demo-list">' +
       demos
         .map((d) =>
-          `<li class="card"><a href="#/${encodeURIComponent(d.id)}"><div class="row"><h2>${esc(d.name)}</h2>` +
+          `<li class="card" data-hide-id="${esc(d.id)}" data-hide-name="${esc(d.name)}"><a href="#/${encodeURIComponent(d.id)}"><div class="row"><h2>${esc(d.name)}</h2>` +
           `<span class="status${d.hasApp ? ' live' : ''}">${d.hasApp ? 'Open' : 'Coming soon'}</span></div>` +
           (d.client ? `<p class="client">Built for ${esc(d.client)}</p>` : '') +
           (d.summary ? `<p style="margin:0">${esc(d.summary)}</p>` : '') +
@@ -530,6 +534,19 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
     } else if (access.kind === 'admin') {
       view.innerHTML = listHtml(access.demos);
       document.title = 'Demos';
+      // Signed in as the admin: "..." menus on each demo and the hide setting from the account.
+      adminSettings().then((settings) => {
+        if (!settings || token !== renderToken) return;
+        const cards = [...view.querySelectorAll<HTMLElement>('li[data-hide-id]')].map((el) => ({
+          el,
+          kind: 'demo' as const,
+          id: el.dataset.hideId!,
+          name: el.dataset.hideName || el.dataset.hideId!,
+          slot: el,
+        }));
+        const bar = view.querySelector<HTMLElement>('#admin-bar');
+        if (bar) adminCards(settings, cards, bar);
+      });
     }
     window.scrollTo(0, 0);
     if (moveFocus) focusHeading();

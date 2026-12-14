@@ -25,11 +25,19 @@ const current = (href: string) => path === href || (href === '/demos/' && path.s
     </a>
     <nav aria-label="Main">
       {nav.map((item) => (
-        <a href={item.href} aria-current={current(item.href) ? 'page' : undefined}>{item.label}</a>
+        <a href={item.href} aria-current={current(item.href) ? 'page' : undefined} data-account={item.href === '/account/' ? '' : undefined}>{item.label}</a>
       ))}
     </nav>
   </div>
 </header>
+
+<script>
+  // A device that has signed in shows "Account" instead of "Sign in" (same hint auth.js keeps).
+  if (localStorage.getItem('account-signed-in') === '1') {
+    const a = document.querySelector('header a[data-account]');
+    if (a) a.textContent = 'Account';
+  }
+</script>
 
 <style>
   header { border-bottom: 1px solid var(--line); }

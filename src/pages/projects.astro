@@ -10,7 +10,8 @@ import { projects, site } from '../data/site';
   <p class="eyebrow">Projects</p>
   <h1>Things I've built</h1>
   <p class="muted">Here's what I've been working on. More code lives on <a href={site.links.github}>GitHub</a>.</p>
-  <div class="grid">
+  <div id="admin-bar" class="admin-bar"></div>
+  <div class="grid" id="public-list">
     {projects.map((p) => <ProjectCard project={p} level={2} />)}
   </div>
 
@@ -29,8 +30,8 @@ import { projects, site } from '../data/site';
   <!-- Visible way in: the sign-in page (Google for the admin, emailed links for invited people,
        and the admin key as a fallback). A device that's signed in reopens this by itself. -->
   <div id="private-gate" class="gate">
-    <p class="muted">Have access to more? Sign in to see private projects and boards.</p>
-    <a class="button" href="/account/?next=/projects/">Sign in</a>
+    <p class="muted" id="gate-text">Have access to more? Sign in to see private projects and boards.</p>
+    <a class="button" id="gate-link" href="/account/?next=/projects/">Sign in</a>
   </div>
 </Base>
 
@@ -55,6 +56,7 @@ import { projects, site } from '../data/site';
 <script>
   import { savedProjects, lock } from '../scripts/private.js';
   import { enabled, unlockFromAccount, signOut } from '../scripts/auth.js';
+  import { adminSettings, adminCards } from '../scripts/admin-view.js';
 
   const section = document.getElementById('private')!;
   const list = document.getElementById('private-list')!;
@@ -72,7 +74,7 @@ import { projects, site } from '../data/site';
           p.repo && `<a href="${esc(p.repo)}">Code</a>`,
           p.board && `<a href="/projects/board/#${esc(p.slug)}">Board</a>`,
         ].filter(Boolean);
-        return `<article class="card"><div class="top"><h2>${p.url ? `<a href="${esc(p.url)}">${esc(p.name)}</a>` : esc(p.name)}</h2>${
+        return `<article class="card" data-hide-id="${esc(p.slug)}" data-hide-name="${esc(p.name)}"><div class="top"><h2>${p.url ? `<a href="${esc(p.url)}">${esc(p.name)}</a>` : esc(p.name)}</h2>${
           p.status ? `<span class="status">${esc(p.private ? `Private · ${p.status}` : p.status)}</span>` : p.private ? '<span class="status">Private</span>' : ''
         }</div>${p.summary ? `<p>${esc(p.summary)}</p>` : ''}${p.stack.length ? `<ul class="tags">${p.stack.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}<p class="links">${links.join('')}</p></article>`;
       })
@@ -86,14 +88,28 @@ import { projects, site } from '../data/site';
     let p = await savedProjects();
     if (!p && (await unlockFromAccount()) === 'admin') p = await savedProjects();
     if (p) show(p);
+    // Signed in as the admin: "..." menus on every card and the hide setting from the account.
+    const settings = await adminSettings();
+    if (!settings) return;
+    if (!p) {
+      // The admin's account has no admin key saved yet, so nothing private can open here.
+      document.getElementById('gate-text')!.textContent = 'You’re signed in. Save your admin key once on your account page to open private projects on every device.';
+      document.getElementById('gate-link')!.textContent = 'Account';
+    }
+    const cards = [...document.querySelectorAll<HTMLElement>('#public-list > [data-hide-id], #private-list > [data-hide-id]')].map((el) => ({
+      el,
+      kind: 'project' as const,
+      id: el.dataset.hideId!,
+      name: el.dataset.hideName || el.dataset.hideId!,
+      slot: el.querySelector<HTMLElement>('.top') || el,
+    }));
+    adminCards(settings, cards, document.getElementById('admin-bar')!);
   })();
 
   // Lock also signs this device out, or the account would reopen it on the next visit.
   document.getElementById('private-lock')!.addEventListener('click', async () => {
     await lock();
     if (enabled()) await signOut().catch(() => {});
-    list.innerHTML = '';
-    section.hidden = true;
-    gate.hidden = false;
+    location.reload(); // also clears the admin's menus and hide setting from the page
   });
 </script>

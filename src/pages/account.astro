@@ -90,6 +90,15 @@ const signIn = Boolean(firebaseConfig);
       <h3>Invited</h3>
       <ul id="a-invite-list" class="invited"><li class="muted">No one yet.</li></ul>
     </div>
+
+    <div id="a-settings" class="card narrow" hidden>
+      <h2>Settings</h2>
+      <label class="tick"><input id="a-hide-hidden" type="checkbox" /> Hide what I’ve hidden on Projects and Demos</label>
+      <p class="muted small-note">Hide a project or demo from its “…” menu. With this on it stays out of your lists, and those pages offer “Show hidden” after asking first. Your settings follow you to every device you sign in on. Visitors aren’t affected.</p>
+      <p id="a-settings-msg" class="msg" role="status" aria-live="polite"></p>
+      <h3>Hidden</h3>
+      <ul id="a-hidden-list" class="invited"><li class="muted">Nothing hidden.</li></ul>
+    </div>
   </section>
 </Base>
 
@@ -127,12 +136,16 @@ const signIn = Boolean(firebaseConfig);
   .invited { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
   .invited li { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 0.92rem; }
   .invited .button { padding: 5px 10px; font-size: 0.85rem; }
+  .tick { display: flex; gap: 10px; align-items: center; font-weight: 600; }
+  .tick input { width: 18px; height: 18px; accent-color: var(--accent); }
+  .small-note { font-size: 0.88rem; margin: 10px 0 0; }
 </style>
 
 <script>
   import * as account from '../scripts/auth.js';
   import { openAllDemos, openOneDemo, forgetDemos } from '../scripts/demo-keys.js';
   import { unlock, lock } from '../scripts/private.js';
+  import { adminSettings, setHidden, setHideHidden } from '../scripts/admin-view.js';
 
   const $ = (id: string) => document.getElementById(id) as any;
   const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -146,7 +159,7 @@ const signIn = Boolean(firebaseConfig);
 
   function screen(name: 'busy' | 'out' | 'ask-email' | 'in') {
     for (const s of ['busy', 'out', 'ask-email', 'in']) $(`a-${s}`).hidden = s !== name;
-    if (name !== 'in') $('a-invites').hidden = true;
+    if (name !== 'in') $('a-invites').hidden = $('a-settings').hidden = true;
     $(`a-${name}`).querySelector('h1')?.focus();
   }
 
@@ -197,10 +210,23 @@ const signIn = Boolean(firebaseConfig);
     }
   }
 
+  // The admin's settings card: the hide tick box and what's hidden, each with Unhide.
+  async function showSettings() {
+    const s = await adminSettings();
+    if (!s) return;
+    $('a-settings').hidden = false;
+    $('a-hide-hidden').checked = s.hideHidden;
+    const items = (['project', 'demo'] as const).flatMap((kind) => Object.entries(s.hidden[kind]).map(([id, name]) => ({ kind, id, name: String(name) })));
+    $('a-hidden-list').innerHTML = items.length
+      ? items.map((i) => `<li><span>${esc(i.name)} <span class="muted">· ${i.kind === 'project' ? 'Project' : 'Demo'}</span></span><button class="button" type="button" data-unhide="${esc(i.kind)}:${esc(i.id)}">Unhide</button></li>`).join('')
+      : '<li class="muted">Nothing hidden.</li>';
+  }
+
   async function showSignedIn(u: any) {
     screen('in');
     $('a-who').textContent = u.email ? `as ${u.email}` : '';
     const key = await account.adminKey();
+    if (key !== false) showSettings().catch(() => {});
     if (key) return showAdmin(key).catch(() => { $('a-in-msg').textContent = 'The saved admin key no longer opens the site. Save the current one below.'; $('a-save-key').hidden = false; });
     if (key === null) {
       // The admin's account, with no key saved yet.
@@ -229,6 +255,29 @@ const signIn = Boolean(firebaseConfig);
   }
 
   // ---------- events ----------
+  $('a-hide-hidden').addEventListener('change', async (e: Event) => {
+    const box = e.target as HTMLInputElement;
+    $('a-settings-msg').textContent = '';
+    try {
+      await setHideHidden(box.checked);
+      $('a-settings-msg').textContent = box.checked ? 'Hidden items stay out of your lists.' : 'Hidden items show in your lists, marked Hidden.';
+    } catch {
+      box.checked = !box.checked;
+      $('a-settings-msg').textContent = 'Couldn’t save that. Try again.';
+    }
+  });
+  $('a-hidden-list').addEventListener('click', async (e: Event) => {
+    const v = (e.target as HTMLElement).closest('button')?.dataset.unhide;
+    if (!v) return;
+    const [kind, ...rest] = v.split(':');
+    try {
+      await setHidden(kind as 'project' | 'demo', rest.join(':'), '', false);
+      await showSettings();
+    } catch {
+      $('a-settings-msg').textContent = 'Couldn’t save that. Try again.';
+    }
+  });
+
   $('a-google')?.addEventListener('click', async () => {
     $('a-out-msg').textContent = '';
     try {

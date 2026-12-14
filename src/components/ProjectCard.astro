@@ -13,9 +13,11 @@ interface Props {
 const { project, compact = false, level = 3 } = Astro.props;
 const H = level === 2 ? 'h2' : 'h3';
 const link = project.url ?? project.repo;
+// A stable id for the admin's hide setting (src/scripts/admin-view.js).
+const hideId = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 ---
 
-<article class="card project">
+<article class="card project" data-hide-id={hideId} data-hide-name={project.name}>
   <div class="top">
     <H class="name">{link ? <a href={link}>{project.name}</a> : project.name}</H>
     <span class={`status s-${project.status.replace(' ', '-').toLowerCase()}`}>{project.status}</span>

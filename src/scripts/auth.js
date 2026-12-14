@@ -91,6 +91,24 @@ export async function saveAdminKey(key) {
   await f.setDoc(f.doc(db, 'secrets', 'admin'), { key, saved: f.serverTimestamp() });
 }
 
+// The admin's display settings (src/scripts/admin-view.js): the object, null if none saved yet,
+// or false if this account isn't the admin.
+export async function readSettings() {
+  const { f, db } = await init();
+  try {
+    const snap = await f.getDoc(f.doc(db, 'settings', 'admin'));
+    return snap.exists() ? snap.data() : null;
+  } catch (e) {
+    if (denied(e)) return false;
+    throw e;
+  }
+}
+
+export async function writeSettings(settings) {
+  const { f, db } = await init();
+  await f.setDoc(f.doc(db, 'settings', 'admin'), { hideHidden: settings.hideHidden, hidden: settings.hidden, updated: f.serverTimestamp() });
+}
+
 const addressId = (email) => String(email).trim().toLowerCase();
 
 // What's been shared with the signed-in address: [{ id, name, password }].

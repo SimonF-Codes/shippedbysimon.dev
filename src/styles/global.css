@@ -120,3 +120,22 @@ h1 {
   border-radius: 4px;
   padding: 0 4px;
 }
+
+/* Admin view (src/scripts/admin-view.js): "..." menus, hidden items, the show-hidden confirmation. */
+.admin-menu { flex: none; }
+.admin-dots { font: 600 1.05rem/1 var(--mono, monospace); letter-spacing: 0.1em; padding: 4px 9px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--text); cursor: pointer; }
+.admin-dots:hover { border-color: var(--accent); color: var(--accent); }
+.admin-pop { position: fixed; inset: auto; margin: 0; padding: 6px; min-width: 140px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); }
+.admin-pop button { display: block; width: 100%; text-align: left; padding: 8px 10px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.admin-pop button:hover, .admin-pop button:focus-visible { background: var(--accent-soft); }
+.is-hidden-item { opacity: 0.55; border-style: dashed; }
+.is-hidden-item .top::after, .is-hidden-item .row::after { content: none; }
+.admin-bar:empty { display: none; }
+.admin-bar { margin-top: 18px; display: flex; justify-content: flex-end; }
+.admin-confirm { max-width: 420px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 24px; }
+.admin-confirm::backdrop { background: rgba(0, 0, 0, 0.6); }
+.admin-confirm h2 { margin: 0 0 8px; font-size: 1.2rem; }
+.admin-confirm-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 18px; }
+.admin-confirm-note { font-size: 0.85rem; margin: 14px 0 0; }
+[data-hide-id][hidden] { display: none !important; }
+.hidden-badge { margin-left: 10px; vertical-align: middle; font: 600 0.65rem/1 var(--mono, monospace); text-transform: uppercase; letter-spacing: 0.08em; padding: 4px 6px; border-radius: 6px; border: 1px dashed var(--muted); color: var(--muted); }

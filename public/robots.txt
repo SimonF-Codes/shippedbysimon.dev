@@ -1,4 +1,8 @@
 User-agent: *
 Allow: /
+# Sealed files for the password-protected pages: nothing to index, and no archived copies.
+Disallow: /_private/
+# The private design museum: its pages are noindex too, and its pictures are sealed.
+Disallow: /projects/design-museum/
 
 Sitemap: https://shippedbysimon.dev/sitemap.xml
