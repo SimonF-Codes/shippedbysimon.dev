@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
+    "build:op": "op run --env-file=.env.firebase.1password -- astro build",
     "preview": "astro preview",
     "blog:encrypt": "node scripts/encrypt-blog.mjs",
     "blog:encrypt:op": "op run --env-file=.env.1password -- node scripts/encrypt-blog.mjs",
@@ -20,7 +21,8 @@
   },
   "dependencies": {
     "@fontsource-variable/sora": "5.3.0",
-    "astro": "7.4.12"
+    "astro": "7.4.12",
+    "firebase": "13.5.0"
   },
   "devDependencies": {
     "marked": "18.2.1"

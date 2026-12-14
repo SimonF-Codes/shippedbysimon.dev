@@ -25,7 +25,8 @@
 // and each of its files are encrypted with that key (AES-256-GCM). The demo's own
 // password wraps the content key (PBKDF2-SHA256, 600,000 iterations, its own salt),
 // and the admin bundle, under the admin key with another salt, lists every demo
-// with its content key.
+// with its content key and its password (the sign-in page hands a demo's password
+// to the people invited to it; content keys change every deploy, passwords don't).
 
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { webcrypto as crypto } from 'node:crypto';
@@ -205,7 +206,7 @@ for (const id of ids) {
 
   const salt = rand(16);
   gates.push({ id, salt: b64(salt), ...(await seal(await passwordKey(password, salt), contentKeyRaw)) });
-  adminList.push({ ...info, key: b64(contentKeyRaw), hasApp: Boolean(app) });
+  adminList.push({ ...info, key: b64(contentKeyRaw), password, hasApp: Boolean(app) });
   console.log(`${id}: encrypted${app ? `, page and ${Object.keys(assets).length} file(s)` : ', no app yet'}`);
 }
 

@@ -6,7 +6,7 @@ import ProjectCard from '../components/ProjectCard.astro';
 import { projects, site } from '../data/site';
 ---
 
-<Base title="Projects" description="Things Simon has built and shipped.">
+<Base title="Projects" description="Things Simon has built and shipped." auth="session">
   <p class="eyebrow">Projects</p>
   <h1>Things I've built</h1>
   <p class="muted">Here's what I've been working on. More code lives on <a href={site.links.github}>GitHub</a>.</p>
@@ -26,15 +26,12 @@ import { projects, site } from '../data/site';
     <div id="private-list" class="grid"></div>
   </section>
 
-  <details id="private-gate" class="gate">
-    <summary>Admin</summary>
-    <form id="private-form" autocomplete="off">
-      <label for="private-pw" class="sr-only">Admin key</label>
-      <input id="private-pw" type="password" placeholder="Admin key" required autocomplete="current-password" />
-      <button class="button" type="submit">Unlock</button>
-    </form>
-    <p id="private-msg" class="msg" role="status" aria-live="polite"></p>
-  </details>
+  <!-- Visible way in: the sign-in page (Google for the admin, emailed links for invited people,
+       and the admin key as a fallback). A device that's signed in reopens this by itself. -->
+  <div id="private-gate" class="gate">
+    <p class="muted">Have access to more? Sign in to see private projects and boards.</p>
+    <a class="button" href="/account/?next=/projects/">Sign in</a>
+  </div>
 </Base>
 
 <style>
@@ -43,12 +40,8 @@ import { projects, site } from '../data/site';
   .private-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
   .private-head .eyebrow { margin: 0; }
   .private-head span { display: flex; gap: 8px; }
-  .gate { margin-top: 56px; color: var(--muted); font-size: 0.85rem; }
-  .gate summary { cursor: pointer; width: max-content; opacity: 0.6; }
-  .gate summary:hover { opacity: 1; }
-  .gate form { display: flex; gap: 10px; margin-top: 12px; max-width: 420px; }
-  .gate input { flex: 1; min-width: 0; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--field-line); background: var(--bg); color: var(--text); font: inherit; }
-  .msg { margin: 10px 0 0; }
+  .gate { margin-top: 48px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 16px 18px; border: 1px dashed var(--line); border-radius: 12px; }
+  .gate p { margin: 0; }
   #private-list :global(.card) { display: flex; flex-direction: column; gap: 12px; }
   #private-list :global(.top) { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
   #private-list :global(h2) { margin: 0; font-size: 1.12rem; }
@@ -60,14 +53,12 @@ import { projects, site } from '../data/site';
 </style>
 
 <script>
-  import { savedProjects, unlock, lock } from '../scripts/private.js';
+  import { savedProjects, lock } from '../scripts/private.js';
+  import { enabled, unlockFromAccount, signOut } from '../scripts/auth.js';
 
   const section = document.getElementById('private')!;
   const list = document.getElementById('private-list')!;
-  const gate = document.getElementById('private-gate') as HTMLDetailsElement;
-  const form = document.getElementById('private-form') as HTMLFormElement;
-  const input = document.getElementById('private-pw') as HTMLInputElement;
-  const msg = document.getElementById('private-msg')!;
+  const gate = document.getElementById('private-gate')!;
   const esc = (s: string) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
   type P = { slug: string; name: string; private: boolean; summary: string; status: string; stack: string[]; url: string; repo: string; board: string };
@@ -90,30 +81,19 @@ import { projects, site } from '../data/site';
     gate.hidden = true;
   }
 
-  savedProjects().then((p) => p && show(p));
+  // Already open on this device, or (after a new deploy) reopened from the signed-in account.
+  (async () => {
+    let p = await savedProjects();
+    if (!p && (await unlockFromAccount()) === 'admin') p = await savedProjects();
+    if (p) show(p);
+  })();
 
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const button = form.querySelector('button')!;
-    button.disabled = true;
-    msg.textContent = 'Checking…';
-    try {
-      const projects = await unlock(input.value, (step) => (msg.textContent = step === 'museum' ? 'Opening the museum…' : 'Checking…'));
-      input.value = '';
-      msg.textContent = '';
-      show(projects);
-    } catch {
-      msg.textContent = "That key didn't open it.";
-    } finally {
-      button.disabled = false;
-    }
-  });
-
+  // Lock also signs this device out, or the account would reopen it on the next visit.
   document.getElementById('private-lock')!.addEventListener('click', async () => {
     await lock();
+    if (enabled()) await signOut().catch(() => {});
     list.innerHTML = '';
     section.hidden = true;
     gate.hidden = false;
-    gate.open = false;
   });
 </script>

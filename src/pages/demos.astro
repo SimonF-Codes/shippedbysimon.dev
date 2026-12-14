@@ -14,7 +14,7 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
 }
 ---
 
-<Base title="Demos" description="Working demos of software Simon has built. Private for now." noindex demos>
+<Base title="Demos" description="Working demos of software Simon has built. Private for now." noindex demos auth="session">
   <section id="locked" class="lock">
     <div class="card lock-card">
       <svg class="lock-icon" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
@@ -33,6 +33,7 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
       </form>
       <p id="error" class="error" role="alert" hidden></p>
       {gated && <p class="fine">Each unlock is recorded with the time, an approximate location and the browser. Passwords are never recorded.</p>}
+      <p class="muted signin">Invited by email? <a href="/account/">Sign in</a></p>
     </div>
   </section>
 
@@ -71,6 +72,7 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
   #view :global(.log td.bad) { color: var(--danger); }
   #view :global(.log td.ok) { color: var(--accent); }
   #view :global(.log .mono) { font-family: var(--mono); font-size: 0.78rem; color: var(--muted); }
+  .signin { margin: 18px 0 0; font-size: 0.9rem; }
   .demos-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
   .demos-head .eyebrow { margin: 0; }
   #view :global(.demo-list) { list-style: none; padding: 0; display: grid; gap: 16px; margin-top: 24px; }
@@ -102,6 +104,7 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
 <script>
   import { agreed, accepted, resetAgree } from '../scripts/terms';
 
+  import { unlockFromAccount, signOut, enabled } from '../scripts/auth.js';
   // Two ways in, both checked here in the browser (see scripts/encrypt-demos.mjs):
   //   - the admin key opens the list of every demo, and any demo in it;
   //   - a demo's own password opens that one demo and nothing else.
@@ -596,6 +599,7 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
     await forgetKeys();
     gateToken = '';
     manifest = null;
+    if (enabled()) await signOut().catch(() => {}); // or the account would reopen it next visit
     freeUrls();
     access = null;
     view.innerHTML = '';
@@ -609,7 +613,17 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
 
   window.addEventListener('hashchange', () => { if (access?.kind === 'admin') render(); });
 
-  // Stay unlocked across reloads until the next deploy.
+  // Stay unlocked across reloads until the next deploy; after one, a signed-in device
+  // reopens from its account (src/scripts/auth.js) instead of asking again.
+  async function restore(m: Manifest) {
+    const admin = await loadKey(m.admin.salt);
+    if (admin?.kind === 'admin') { await show(await openAdmin(admin.key, m), false); return true; }
+    for (const g of m.gates) {
+      const saved = await loadKey(g.salt);
+      if (saved?.kind === 'visitor' && saved.id === g.id) { await show({ kind: 'visitor', id: g.id, key: saved.key }, false); return true; }
+    }
+    return false;
+  }
   (async () => {
     try {
       // A saved unlock reopens by itself only if this browser accepted the current terms.
@@ -626,7 +640,9 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
         const saved = await loadKey(g.salt);
         if (saved?.kind === 'visitor' && saved.id === g.id) return await show({ kind: 'visitor', id: g.id, key: saved.key }, false);
       }
+      if (await restore(m)) return;
       await forgetKeys(); // only keys from older deploys are left
+      if (await unlockFromAccount(decodeURIComponent(location.hash.replace(/^#\/?/, '')))) await restore(m);
     } catch {
       forgetKeys();
     }

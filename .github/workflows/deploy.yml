@@ -119,6 +119,8 @@ jobs:
       - run: npm run build
         env:
           PUBLIC_GATE_URL: ${{ env.GATE_ON == 'yes' && vars.GATE_URL || '' }}
+          # Google sign-in (src/data/firebase.ts). Public by design, so a variable, not a secret.
+          PUBLIC_FIREBASE_CONFIG: ${{ vars.PUBLIC_FIREBASE_CONFIG }}
       - name: Add the museum to the site
         if: env.HAS_MUSEUM == 'true'
         run: node scripts/add-museum.mjs .museum/viewer/dist dist/projects/design-museum && rm -rf .museum

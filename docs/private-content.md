@@ -101,6 +101,16 @@ Visitors accept the Terms of Access (/terms/, text in `src/data/terms.ts`) befor
 - **Changing the terms:** edit `src/data/terms.ts`, bump `version` and `effective`, set the same `TERMS_VERSION` in the museum's viewer/src/terms.js and in the gate, and deploy. Saved unlocks stop reopening by themselves until the visitor agrees again.
 - **Limits:** the box is enforced in the page, so someone attacking the public ciphertext offline never sees it. The agreement binds people who use the site normally; the gate is what makes it unskippable. The terms are a plain-language draft and should be reviewed by a lawyer.
 
+## Signing in (Google and email invites)
+
+`/account/` is the one place to sign in, linked from the header, the Projects page, the boards and `/demos/`. It runs on Firebase (Auth and Firestore), set up from `src/data/firebase.ts` with the public `PUBLIC_FIREBASE_CONFIG` Actions variable. Without it the site builds as before.
+
+- **Admin:** signs in with Google. The admin key is kept in Firestore (`secrets/admin`), and the database rules let only the admin's own Google account read it. That copy is the one place the key lives outside 1Password and Actions, a trade-off chosen on purpose so every signed-in device opens by itself after each deploy.
+- **Invited people:** the admin enters an address and picks demos; Firestore keeps `grants/{email}` with those demos' passwords, readable only by that verified address and the admin, and Firebase emails a sign-in link (any address). Their device then opens the demo like a password would. Removing an invite stops the account route, but the demo's password still works until it's changed.
+- **Passwords still work without an account** on `/demos/`, and the admin key works on `/account/` as a fallback.
+- The rules and setup notes live in the private site-data repo (`firebase/`), because they name the admin's address. Nothing in this repo decides who the admin is.
+- Only `/account/` may load Google's sign-in helper and frame; the other gated pages may only reach Google's sign-in and database APIs. Pages that aren't gated stay self-only.
+
 ## Day-to-day
 
 - **Publish a post:** commit it in `blog-drafts/`, then run `npm run blog:publish`.
@@ -109,3 +119,4 @@ Visitors accept the Terms of Access (/terms/, text in `src/data/terms.ts`) befor
 - **Repo settings this depends on:** Actions secrets `BLOG_PASSWORD` and `DRAFTS_DEPLOY_KEY`, and a read-only deploy key on the drafts repo.
 - **Preview the demos locally:** with the drafts in `blog-drafts/`, run `npm run demos:encrypt:op`, then `npm run dev`.
 - **Demo secrets:** `DEMOS_ADMIN_KEY` and one `DEMO_NN_PASSWORD` per demo, each also in 1Password and `.env.demos.1password`.
+- **Sign-in config:** Actions variable `PUBLIC_FIREBASE_CONFIG` and the 1Password note named in `.env.firebase.1password`; build locally with `npm run build:op`.

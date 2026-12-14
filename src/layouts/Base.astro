@@ -8,6 +8,7 @@ import Footer from '../components/Footer.astro';
 import Scene from '../components/Scene.astro';
 import { site } from '../data/site';
 import { demoHosts } from '../data/demoHosts';
+import { authHosts } from '../data/firebase';
 
 interface Props {
   title?: string;
@@ -24,9 +25,15 @@ interface Props {
    * (GitHub's API, where the private board data lives). Keep this list short.
    */
   connect?: string[];
+  /**
+   * Google sign-in (src/data/firebase.ts). "signin" is the /account/ page: it may load Google's
+   * pop-up helper and the sign-in frame. "session" pages only refresh a sign-in that's already
+   * there and read the database. Adds nothing while sign-in isn't set up.
+   */
+  auth?: 'signin' | 'session';
 }
 
-const { title, description = site.description, noindex = false, demos = false, connect = [] } = Astro.props;
+const { title, description = site.description, noindex = false, demos = false, connect = [], auth } = Astro.props;
 const CONNECT_OK = new Set(['https://api.github.com']);
 for (const c of connect) if (!CONNECT_OK.has(c)) throw new Error(`Base.astro: ${c} isn't an allowed connect-src host.`);
 const fullTitle = title ? `${title} · ${site.name}` : `${site.name} · ${site.domain}`;
@@ -40,14 +47,18 @@ const extra = (list: string[]) => (demos ? list : []);
 // The gate (gate/src/worker.js) that serves the sealed demos, when it's set up.
 const gate = import.meta.env.PUBLIC_GATE_URL ? [new URL(import.meta.env.PUBLIC_GATE_URL).origin] : [];
 const src = (name: string, base: string[], more: string[] = []) => [name, ...base, ...extra(more)].join(' ');
+const signin = auth === 'signin' && authHosts ? authHosts : null;
+const session = auth && authHosts ? authHosts.connect : [];
+const frames = [...(demos ? ["'self'", 'blob:'] : []), ...(signin ? signin.frame : [])];
 const csp = [
   "default-src 'self'",
-  src('script-src', ["'self'"], ['blob:', ...demoHosts.script]),
-  ...(demos ? ["frame-src 'self' blob:", "worker-src 'self' blob:", "media-src 'self' blob:"] : []),
+  [src('script-src', ["'self'"], ['blob:', ...demoHosts.script]), ...(signin ? signin.script : [])].join(' '),
+  ...(frames.length ? [['frame-src', ...frames].join(' ')] : []),
+  ...(demos ? ["worker-src 'self' blob:", "media-src 'self' blob:"] : []),
   src('style-src', ["'self'", "'unsafe-inline'"], demoHosts.style),
   [src('img-src', ["'self'", 'data:'], ['blob:', ...demoHosts.img]), ...(connect.length && !demos ? ['blob:'] : [])].join(' '),
   src('font-src', ["'self'"], ['data:', ...demoHosts.font]),
-  [src('connect-src', ["'self'", ...gate], ['blob:', ...demoHosts.connect]), ...connect].join(' '),
+  [src('connect-src', ["'self'", ...gate], ['blob:', ...demoHosts.connect]), ...connect, ...session].join(' '),
   "base-uri 'none'",
   "form-action 'none'",
   "object-src 'none'",

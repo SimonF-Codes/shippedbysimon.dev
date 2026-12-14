@@ -1,0 +1,341 @@
+---
+import Base from '../layouts/Base.astro';
+import { firebaseConfig } from '../data/firebase';
+const signIn = Boolean(firebaseConfig);
+---
+
+<!-- The one place to sign in. Google opens everything for the admin; invited people sign in with
+     a link emailed to them (any address) and see the demos shared with them; a demo password
+     still works on /demos/ without an account, and the admin key works here as a fallback.
+     Nothing private is in this page: what an account may read is decided by the database's rules. -->
+<Base title="Sign in" description="Sign in." noindex auth="signin">
+  <section class="center">
+    <div class="card narrow">
+      <p class="eyebrow">Account</p>
+
+      <div id="a-busy">
+        <h1>Checking…</h1>
+      </div>
+
+      <div id="a-out" hidden>
+        <h1 tabindex="-1">Sign in</h1>
+        {signIn && (
+          <>
+            <button id="a-google" class="button primary wide" type="button">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.4a4.6 4.6 0 0 1-2 3v2.5h3.2c1.9-1.7 3-4.3 3-7.3zM12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3.1v2.6A10 10 0 0 0 12 22zM6.4 14a6 6 0 0 1 0-3.9V7.4H3.1a10 10 0 0 0 0 9.1L6.4 14zM12 6c1.5 0 2.8.5 3.8 1.5l2.9-2.9A10 10 0 0 0 3.1 7.4L6.4 10C7.2 7.8 9.4 6 12 6z" /></svg>
+              Continue with Google
+            </button>
+            <p class="or"><span>or get a sign-in link by email</span></p>
+            <form id="a-email-form" autocomplete="on">
+              <label for="a-email" class="sr-only">Email address</label>
+              <input id="a-email" type="email" placeholder="you@example.com" required autocomplete="email" />
+              <button class="button" type="submit">Email me a link</button>
+            </form>
+          </>
+        )}
+        {!signIn && <p class="muted">Use your admin key below. Have a demo password? Open <a href="/demos/">Demos</a>.</p>}
+        <p id="a-out-msg" class="msg" role="status" aria-live="polite"></p>
+        {signIn && <p class="muted small">Have a demo password? You don't need an account: open <a href="/demos/">Demos</a>.</p>}
+        <details id="a-key" class="key" open={!signIn}>
+          <summary>Use the admin key instead</summary>
+          <form id="a-key-form" autocomplete="off">
+            <label for="a-key-pw" class="sr-only">Admin key</label>
+            <input id="a-key-pw" type="password" placeholder="Admin key" required autocomplete="current-password" />
+            <button class="button" type="submit">Unlock</button>
+          </form>
+        </details>
+      </div>
+
+      <div id="a-ask-email" hidden>
+        <h1 tabindex="-1">Confirm your email</h1>
+        <p class="muted">You opened the sign-in link on a different device or browser. Enter the address it was sent to.</p>
+        <form id="a-confirm-form" autocomplete="on">
+          <label for="a-confirm" class="sr-only">Email address</label>
+          <input id="a-confirm" type="email" placeholder="you@example.com" required autocomplete="email" />
+          <button class="button primary" type="submit">Sign in</button>
+        </form>
+        <p id="a-confirm-msg" class="msg" role="status" aria-live="polite"></p>
+      </div>
+
+      <div id="a-in" hidden>
+        <h1 tabindex="-1" id="a-hello">Signed in</h1>
+        <p class="muted" id="a-who"></p>
+        <p id="a-in-msg" class="msg" role="status" aria-live="polite"></p>
+
+        <div id="a-save-key" hidden>
+          <p>Save your demo admin key to this account once, and every device you sign in on opens by itself.</p>
+          <form id="a-save-form" autocomplete="off">
+            <label for="a-save-pw" class="sr-only">Admin key</label>
+            <input id="a-save-pw" type="password" placeholder="Admin key" required autocomplete="current-password" />
+            <button class="button primary" type="submit">Save</button>
+          </form>
+        </div>
+
+        <nav id="a-links" class="links" hidden aria-label="Private pages"></nav>
+        <ul id="a-mine" class="mine" hidden></ul>
+        <button id="a-signout" class="button" type="button">Sign out</button>
+      </div>
+    </div>
+
+    <div id="a-invites" class="card narrow" hidden>
+      <h2>Invite someone</h2>
+      <p class="muted">They get an email with a sign-in link (any address works), then see only the demos you pick. They can also use the demo's own password.</p>
+      <form id="a-invite-form" autocomplete="off">
+        <label for="a-invite-email" class="sr-only">Their email address</label>
+        <input id="a-invite-email" type="email" placeholder="their@email.com" required autocomplete="off" />
+        <fieldset id="a-invite-demos"><legend class="sr-only">Demos to share</legend></fieldset>
+        <button class="button primary" type="submit">Send invite</button>
+      </form>
+      <p id="a-invite-msg" class="msg" role="status" aria-live="polite"></p>
+      <h3>Invited</h3>
+      <ul id="a-invite-list" class="invited"><li class="muted">No one yet.</li></ul>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .center { display: grid; justify-items: center; gap: 22px; min-height: 50vh; align-content: center; }
+  .narrow { max-width: 480px; width: 100%; padding: 30px 26px; }
+  h1 { font-size: 1.8rem; }
+  h1:focus { outline: none; }
+  h2 { margin-top: 0; font-size: 1.25rem; }
+  h3 { font-size: 1rem; margin: 22px 0 8px; }
+  .wide { width: 100%; justify-content: center; gap: 10px; display: inline-flex; align-items: center; }
+  form { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+  input[type='email'], input[type='password'] {
+    flex: 1;
+    min-width: 0;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--field-line);
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+  }
+  input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .or { display: flex; align-items: center; gap: 10px; margin: 20px 0 0; color: var(--muted); font-size: 0.85rem; }
+  .or::before, .or::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
+  .msg { margin: 12px 0 0; min-height: 1.2em; }
+  .small { font-size: 0.88rem; margin-top: 18px; }
+  .key { margin-top: 18px; color: var(--muted); font-size: 0.9rem; }
+  .key summary { cursor: pointer; width: max-content; }
+  .links { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0; }
+  .mine { list-style: none; padding: 0; display: grid; gap: 10px; margin: 16px 0; }
+  .mine li { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  fieldset { border: 0; padding: 0; margin: 4px 0; width: 100%; display: grid; gap: 6px; }
+  fieldset label { display: flex; gap: 8px; align-items: center; }
+  .invited { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+  .invited li { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 0.92rem; }
+  .invited .button { padding: 5px 10px; font-size: 0.85rem; }
+</style>
+
+<script>
+  import * as account from '../scripts/auth.js';
+  import { openAllDemos, openOneDemo, forgetDemos } from '../scripts/demo-keys.js';
+  import { unlock, lock } from '../scripts/private.js';
+
+  const $ = (id: string) => document.getElementById(id) as any;
+  const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  type Demo = { id: string; name: string; password: string; expires?: string };
+
+  // Where to go after the admin unlocks: only this site's private pages.
+  const next = (() => {
+    const n = new URLSearchParams(location.search).get('next') || '';
+    return /^\/(projects|demos)\/[\w\-/]*$/.test(n) ? n : '';
+  })();
+
+  function screen(name: 'busy' | 'out' | 'ask-email' | 'in') {
+    for (const s of ['busy', 'out', 'ask-email', 'in']) $(`a-${s}`).hidden = s !== name;
+    if (name !== 'in') $('a-invites').hidden = true;
+    $(`a-${name}`).querySelector('h1')?.focus();
+  }
+
+  const PRIVATE_LINKS = '<a class="button" href="/projects/">Private projects</a><a class="button" href="/projects/board/">Boards</a><a class="button" href="/demos/">All demos</a>';
+
+  // The admin key opens the private projects, the boards' token, the museum and every demo.
+  async function openWithKey(key: string): Promise<Demo[]> {
+    try {
+      const demos = await openAllDemos(key); // throws if wrong
+      await unlock(key).catch(() => {}); // no private projects yet is fine
+      return demos;
+    } catch (e: any) {
+      if (e?.message !== 'missing') throw e;
+      await unlock(key); // no demos in this build: the project list checks the key instead
+      return [];
+    }
+  }
+
+  async function showAdmin(key: string) {
+    $('a-in-msg').textContent = 'Opening…';
+    const demos = await openWithKey(key);
+    if (next) return location.assign(next);
+    $('a-hello').textContent = 'Signed in';
+    $('a-in-msg').textContent = 'Private projects, boards and every demo are open on this device.';
+    $('a-links').innerHTML = PRIVATE_LINKS;
+    $('a-links').hidden = false;
+    $('a-invites').hidden = false;
+    $('a-invite-demos').innerHTML =
+      '<legend class="sr-only">Demos to share</legend>' +
+      (demos.length
+        ? demos.map((d, i) => `<label><input type="checkbox" value="${esc(d.id)}" ${i === 0 ? 'checked' : ''} /> ${esc(d.name)}${d.expires ? ` <span class="muted">(until ${esc(d.expires)})</span>` : ''}</label>`).join('')
+        : '<p class="muted">No demos to share yet.</p>');
+    $('a-invite-form').dataset.ready = '1';
+    adminDemos = demos;
+    listInvites();
+  }
+
+  let adminDemos: Demo[] = [];
+
+  async function listInvites() {
+    try {
+      const all = await account.invites();
+      $('a-invite-list').innerHTML = all.length
+        ? all.map((i) => `<li><span>${esc(i.email)} <span class="muted">· ${esc(i.demos.map((d) => d.name).join(', ') || 'nothing')}</span></span><button class="button" type="button" data-remove="${esc(i.email)}">Remove</button></li>`).join('')
+        : '<li class="muted">No one yet.</li>';
+    } catch {
+      $('a-invite-list').innerHTML = '<li class="muted">Couldn’t load the list.</li>';
+    }
+  }
+
+  async function showSignedIn(u: any) {
+    screen('in');
+    $('a-who').textContent = u.email ? `as ${u.email}` : '';
+    const key = await account.adminKey();
+    if (key) return showAdmin(key).catch(() => { $('a-in-msg').textContent = 'The saved admin key no longer opens the site. Save the current one below.'; $('a-save-key').hidden = false; });
+    if (key === null) {
+      // The admin's account, with no key saved yet.
+      $('a-in-msg').textContent = '';
+      $('a-save-key').hidden = false;
+      return;
+    }
+    // Anyone else: the demos shared with this address.
+    const mine = (await account.myDemos()) as Demo[];
+    $('a-hello').textContent = 'Your demos';
+    if (!mine.length) {
+      $('a-in-msg').textContent = 'Nothing is shared with this address yet.';
+      return;
+    }
+    $('a-in-msg').textContent = '';
+    $('a-mine').innerHTML = mine.map((d) => `<li class="card"><span>${esc(d.name)}</span><button class="button primary" type="button" data-open="${esc(d.id)}">Open</button></li>`).join('');
+    $('a-mine').hidden = false;
+    $('a-mine').onclick = async (e: Event) => {
+      const id = (e.target as HTMLElement).closest('button')?.dataset.open;
+      const d = mine.find((x) => x.id === id);
+      if (!d) return;
+      $('a-in-msg').textContent = 'Opening…';
+      if (await openOneDemo(d.id, d.password)) location.assign('/demos/');
+      else $('a-in-msg').textContent = 'That demo isn’t available right now.';
+    };
+  }
+
+  // ---------- events ----------
+  $('a-google')?.addEventListener('click', async () => {
+    $('a-out-msg').textContent = '';
+    try {
+      const u = await account.signInWithGoogle();
+      await showSignedIn(u);
+    } catch (e: any) {
+      if (e?.code !== 'auth/popup-closed-by-user' && e?.code !== 'auth/cancelled-popup-request') $('a-out-msg').textContent = 'Google sign-in didn’t finish. Try again.';
+    }
+  });
+
+  $('a-email-form')?.addEventListener('submit', async (e: Event) => {
+    e.preventDefault();
+    const email = $('a-email').value.trim();
+    $('a-out-msg').textContent = 'Sending…';
+    try {
+      await account.emailMeALink(email);
+      $('a-out-msg').textContent = `Check ${email} for a sign-in link. It works once.`;
+    } catch {
+      $('a-out-msg').textContent = 'Couldn’t send the link. Check the address and try again.';
+    }
+  });
+
+  $('a-confirm-form').addEventListener('submit', async (e: Event) => {
+    e.preventDefault();
+    try {
+      await account.finishEmailLink($('a-confirm').value.trim());
+      await showSignedIn(await account.user());
+    } catch {
+      $('a-confirm-msg').textContent = 'That link didn’t work with this address. Links work once and expire, so ask for a new one if needed.';
+    }
+  });
+
+  $('a-key-form').addEventListener('submit', async (e: Event) => {
+    e.preventDefault();
+    $('a-out-msg').textContent = 'Checking…';
+    try {
+      await openWithKey($('a-key-pw').value);
+      $('a-key-pw').value = '';
+      if (next) return location.assign(next);
+      $('a-out-msg').innerHTML = `Open on this device. ${PRIVATE_LINKS}`;
+    } catch {
+      $('a-out-msg').textContent = "That key didn't open it.";
+    }
+  });
+
+  $('a-save-form').addEventListener('submit', async (e: Event) => {
+    e.preventDefault();
+    const key = $('a-save-pw').value;
+    $('a-in-msg').textContent = 'Checking…';
+    try {
+      await openWithKey(key);
+    } catch {
+      return ($('a-in-msg').textContent = "That key doesn't open the site, so it wasn't saved.");
+    }
+    try {
+      await account.saveAdminKey(key);
+      $('a-save-pw').value = '';
+      $('a-save-key').hidden = true;
+      await showAdmin(key);
+    } catch {
+      $('a-in-msg').textContent = 'Couldn’t save it to your account. Try again.';
+    }
+  });
+
+  $('a-invite-form').addEventListener('submit', async (e: Event) => {
+    e.preventDefault();
+    const email = $('a-invite-email').value.trim();
+    const ids = [...$('a-invite-demos').querySelectorAll('input:checked')].map((x: HTMLInputElement) => x.value);
+    const picked = adminDemos.filter((d) => ids.includes(d.id));
+    if (!picked.length) return ($('a-invite-msg').textContent = 'Pick at least one demo.');
+    $('a-invite-msg').textContent = 'Sending…';
+    try {
+      await account.invite(email, picked);
+      $('a-invite-email').value = '';
+      $('a-invite-msg').textContent = `Sent a sign-in link to ${email}.`;
+      listInvites();
+    } catch {
+      $('a-invite-msg').textContent = 'Couldn’t send the invite. Try again.';
+    }
+  });
+
+  $('a-invite-list').addEventListener('click', async (e: Event) => {
+    const email = (e.target as HTMLElement).closest('button')?.dataset.remove;
+    if (!email) return;
+    await account.removeInvite(email).catch(() => {});
+    listInvites();
+  });
+
+  $('a-signout').addEventListener('click', async () => {
+    await account.signOut().catch(() => {});
+    await Promise.all([lock(), forgetDemos()]);
+    $('a-links').hidden = $('a-mine').hidden = $('a-save-key').hidden = true;
+    $('a-out-msg').textContent = 'Signed out, and this device is locked.';
+    screen('out');
+  });
+
+  // ---------- start ----------
+  (async () => {
+    if (!account.enabled()) return screen('out');
+    try {
+      const link = await account.finishEmailLink();
+      if (link === 'need-email') return screen('ask-email');
+      const u = await account.user();
+      if (u) return await showSignedIn(u);
+    } catch {
+      $('a-out-msg').textContent = 'That sign-in link didn’t work. Links work once and expire, so ask for a new one.';
+    }
+    screen('out');
+  })();
+</script>

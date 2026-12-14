@@ -5,15 +5,17 @@ import Base from '../../layouts/Base.astro';
 <!-- One board per project. Nothing about any project is in this page: after the admin key opens
      the private list, tickets are read from and saved to the private site-data repo through
      GitHub's API, with the token kept on this device (sealed under the admin key). -->
-<Base title="Boards" description="Private." noindex connect={['https://api.github.com']}>
+<Base title="Boards" description="Private." noindex connect={['https://api.github.com']} auth="session">
   <section id="b-lock" class="center" hidden>
     <div class="card narrow">
       <p class="eyebrow">Boards</p>
       <h1>Private</h1>
+      <p><a class="button primary" href="/account/?next=/projects/board/">Sign in</a></p>
+      <p class="muted">Or use the admin key:</p>
       <form id="b-unlock" autocomplete="off">
         <label for="b-pw" class="sr-only">Admin key</label>
         <input id="b-pw" type="password" placeholder="Admin key" required autocomplete="current-password" />
-        <button class="button primary" type="submit">Unlock</button>
+        <button class="button" type="submit">Unlock</button>
       </form>
       <p id="b-lock-msg" class="msg" role="status"></p>
     </div>
@@ -86,6 +88,7 @@ import Base from '../../layouts/Base.astro';
 
 <script>
   import { savedProjects, unlock, lock, vault } from '../../scripts/private.js';
+  import { unlockFromAccount, signOut, enabled } from '../../scripts/auth.js';
   import { githubStore } from '../../scripts/store/github.js';
   import { createSaver, idbOutbox } from '../../scripts/store/saver.js';
   import { COLUMNS, TYPES, PRIORITIES, SIZES, SEVERITIES, parseTicket, serializeTicket, moveTicket, nextId, ticketPath, bugTicket } from '../../scripts/store/tickets.js';
@@ -109,7 +112,8 @@ import Base from '../../layouts/Base.astro';
   }
 
   async function start() {
-    const saved = await savedProjects();
+    let saved = await savedProjects();
+    if (!saved && (await unlockFromAccount()) === 'admin') saved = await savedProjects();
     if (!saved) return screen('lock');
     projects = saved.filter((p: any) => p.board && p.prefix);
     if (!(await vault.token())) return screen('token');
@@ -312,6 +316,7 @@ import Base from '../../layouts/Base.astro';
   $('b-lock-btn').addEventListener('click', async () => {
     await saver?.flush().catch(() => {});
     await lock();
+    if (enabled()) await signOut().catch(() => {});
     location.reload();
   });
   $('b-columns').addEventListener('click', (e: Event) => {
