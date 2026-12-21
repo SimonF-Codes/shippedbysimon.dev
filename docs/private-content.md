@@ -67,6 +67,7 @@ If a section needs per-viewer access, revocation or audit logs, this model can't
 7. **Keep the public shell neutral.** The page title, description, share image, URL and headings are public. If it's sensitive that a demo *exists* for someone, don't put their name in any of those.
 8. **Mark gated pages `noindex`** (`<Base noindex>`) and leave them out of `src/pages/sitemap.xml.ts`.
 9. **Check for leaks before pushing.** Put a unique marker string in the private source and confirm it doesn't appear anywhere in `dist/`. The deploy should also fail if any marker shows up in plain text.
+10. **Every gated section and demo carries Simon's license notice.** The demo's own source (in the private drafts repo) starts with the copyright header and shows a visible "© <year> Simon Fridlyand. All rights reserved." line, and the page around it shows the same notice outside the encryption, with no client name in it. See LICENSE and CLAUDE.md for the wording.
 
 ## Day-to-day
 

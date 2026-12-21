@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Simon Fridlyand. All rights reserved. Proprietary; see LICENSE.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // Outside services that decrypted demos on /demos/ may use. Only the /demos/
 // page's security policy lists them; every other page stays self-only.
 // Keep each entry as narrow as the demo needs, never a bare "https:" or "*".

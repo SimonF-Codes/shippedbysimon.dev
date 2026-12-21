@@ -1,11 +1,13 @@
 ---
+// Copyright (c) 2026 Simon Fridlyand. All rights reserved. Proprietary; see LICENSE.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 import { site } from '../data/site';
 const year = new Date().getFullYear();
 ---
 
 <footer>
   <div class="wrap row">
-    <span>© {year} {site.name}</span>
+    <span>© {year} {site.name}. All rights reserved.</span>
     <span class="links">
       <a href={site.links.github}>GitHub</a>
       {site.links.linkedin && <a href={site.links.linkedin}>LinkedIn</a>}

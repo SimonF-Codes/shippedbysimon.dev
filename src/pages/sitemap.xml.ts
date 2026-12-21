@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Simon Fridlyand. All rights reserved. Proprietary; see LICENSE.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 import type { APIRoute } from 'astro';
 
 // Public pages only. The blog and demos are private and the 404 page isn't a real page.

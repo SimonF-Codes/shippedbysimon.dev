@@ -1,0 +1,26 @@
+Copyright (c) 2026 Simon Fridlyand. All rights reserved.
+
+PROPRIETARY LICENSE: NO RIGHTS GRANTED
+
+Everything in this repository that Simon Fridlyand wrote or made, including source
+code, scripts, markup, styles, data pipelines, database schemas, designs, notes and
+documentation (together, the "Work"), is proprietary and protected by copyright law.
+
+No license is granted, by implication or otherwise. Without Simon Fridlyand's prior
+written permission, you may not copy, reproduce, modify, adapt, translate, merge,
+publish, distribute, sublicense, sell, host, deploy or create derivative works from
+the Work, in whole or in part, and you may not use it to train, fine-tune or evaluate
+any machine-learning model.
+
+Being able to see the Work does not give you any right to use it. That includes
+seeing it in a repository, in a browser's page source or developer tools, or in a
+demo or preview, password-protected or not. Access to a demo is for review only.
+
+Not covered: Astro, the Sora typeface and the other open-source packages this site uses keep
+their own licenses, and logos or names of other companies belong to their owners.
+
+THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED. IN NO
+EVENT SHALL SIMON FRIDLYAND BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY
+ARISING FROM OR IN CONNECTION WITH THE WORK OR ITS USE.
+
+To ask for permission, write to forwarding@shippedbysimon.dev.

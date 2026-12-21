@@ -1,4 +1,6 @@
 ---
+// Copyright (c) 2026 Simon Fridlyand. All rights reserved. Proprietary; see LICENSE.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 import { existsSync } from 'node:fs';
 import Base from '../layouts/Base.astro';
 
@@ -351,7 +353,8 @@ if (import.meta.env.PROD && process.env.CI && !existsSync('public/_private/demos
           `<div class="frame card"><div class="frame-bar"><span>${esc(demo.name)}</span>` +
           `<button type="button" class="button open-full">Full screen</button>` +
           `<button type="button" class="button primary close" aria-label="Close full screen">✕ Close</button></div>` +
-          `<iframe title="${esc(demo.name)} demo"></iframe></div>`
+          `<iframe title="${esc(demo.name)} demo"></iframe></div>` +
+          '<p class="note legal">© Simon Fridlyand. All rights reserved. This demo is shown for review only. Its code may not be copied, reused or redistributed without written permission.</p>'
         : '<div class="card soon"><p style="margin:0">This demo is being set up. Check back soon.</p></div>')
     );
   }
