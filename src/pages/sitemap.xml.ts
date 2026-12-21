@@ -3,7 +3,7 @@
 import type { APIRoute } from 'astro';
 
 // Public pages only. The blog and demos are private and the 404 page isn't a real page.
-const pages = ['/', '/projects/', '/resume/'];
+const pages = ['/', '/projects/', '/resume/', '/terms/'];
 
 export const GET: APIRoute = ({ site }) => {
   const urls = pages.map((p) => `  <url><loc>${new URL(p, site)}</loc></url>`).join('\n');

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 import { existsSync } from 'node:fs';
 import Base from '../layouts/Base.astro';
+import TermsAgree from '../components/TermsAgree.astro';
 
 // Built by `npm run demos:encrypt` (or the deploy workflow) and never committed.
 // A deploy without it fails rather than publishing an empty demos page.
@@ -23,6 +24,7 @@ if (import.meta.env.PROD && process.env.CI && !existsSync('public/_private/demos
       <p class="muted">These are working versions of client and side projects. Enter the password you were given for your demo.</p>
       <noscript><p class="error">Unlocking the demos needs JavaScript.</p></noscript>
       <form id="unlock" autocomplete="off">
+        <TermsAgree />
         <label for="pw" class="sr-only">Password</label>
         <input id="pw" type="password" placeholder="Password" required autocomplete="current-password" />
         <button class="button primary" type="submit">Unlock</button>
@@ -46,7 +48,7 @@ if (import.meta.env.PROD && process.env.CI && !existsSync('public/_private/demos
   .lock-icon { color: var(--accent); margin-bottom: 8px; }
   .lock-card h1 { font-size: 1.8rem; }
   h1:focus { outline: none; }
-  form { display: flex; gap: 10px; margin-top: 18px; }
+  form { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
   input {
     flex: 1;
     min-width: 0;
@@ -88,6 +90,8 @@ if (import.meta.env.PROD && process.env.CI && !existsSync('public/_private/demos
 </style>
 
 <script>
+  import { agreed, accepted, resetAgree } from '../scripts/terms';
+
   // Two ways in, both checked here in the browser (see scripts/encrypt-demos.mjs):
   //   - the admin key opens the list of every demo, and any demo in it;
   //   - a demo's own password opens that one demo and nothing else.
@@ -445,6 +449,8 @@ if (import.meta.env.PROD && process.env.CI && !existsSync('public/_private/demos
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     error.hidden = true;
+    // Click-to-agree comes first: no password is tried until the terms are accepted.
+    if (!agreed(form, 'demos', error)) return;
     const button = form.querySelector('button')!;
     const done = () => { button.disabled = false; button.textContent = 'Unlock'; };
     button.disabled = true;
@@ -483,6 +489,7 @@ if (import.meta.env.PROD && process.env.CI && !existsSync('public/_private/demos
     document.title = 'Demos';
     unlocked.hidden = true;
     locked.hidden = false;
+    resetAgree(form);
     input.focus();
   });
 
@@ -491,6 +498,8 @@ if (import.meta.env.PROD && process.env.CI && !existsSync('public/_private/demos
   // Stay unlocked across reloads until the next deploy.
   (async () => {
     try {
+      // A saved unlock reopens by itself only if this browser accepted the current terms.
+      if (!accepted()) return await forgetKeys();
       const m = await loadManifest();
       const admin = await loadKey(m.admin.salt);
       if (admin?.kind === 'admin') return await show(await openAdmin(admin.key, m), false);

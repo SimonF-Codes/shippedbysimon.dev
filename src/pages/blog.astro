@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Simon Fridlyand. All rights reserved. Proprietary; see LICENSE.
 // SPDX-License-Identifier: LicenseRef-Proprietary
 import Base from '../layouts/Base.astro';
+import TermsAgree from '../components/TermsAgree.astro';
 
 // Built by `npm run blog:encrypt` (or the deploy workflow) and never committed.
 // Optional so the site still builds on a machine without the drafts or password.
@@ -26,6 +27,7 @@ if (!encrypted && import.meta.env.PROD && process.env.CI) {
       <p class="muted">The writing here is private for now. If you have the password, come on in.</p>
       <noscript><p class="error">Unlocking the blog needs JavaScript.</p></noscript>
       <form id="unlock" autocomplete="off">
+        <TermsAgree />
         <label for="pw" class="sr-only">Password</label>
         <input id="pw" type="password" placeholder="Password" required autocomplete="current-password" />
         <button class="button primary" type="submit">Unlock</button>
@@ -49,7 +51,7 @@ if (!encrypted && import.meta.env.PROD && process.env.CI) {
   .lock-icon { color: var(--accent); margin-bottom: 8px; }
   .lock-card h1 { font-size: 1.8rem; }
   h1:focus { outline: none; }
-  form { display: flex; gap: 10px; margin-top: 18px; }
+  form { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
   input {
     flex: 1;
     min-width: 0;
@@ -76,6 +78,8 @@ if (!encrypted && import.meta.env.PROD && process.env.CI) {
 </style>
 
 <script>
+  import { agreed, accepted, resetAgree } from '../scripts/terms';
+
   type Encrypted = { iterations: number; salt: string; iv: string; data: string };
   type Post = { slug: string; title: string; date: string; summary: string; html: string };
 
@@ -176,6 +180,8 @@ if (!encrypted && import.meta.env.PROD && process.env.CI) {
   document.getElementById('unlock')!.addEventListener('submit', async (e) => {
     e.preventDefault();
     error.hidden = true;
+    // Click-to-agree comes first: no password is tried until the terms are accepted.
+    if (!agreed(e.target as HTMLFormElement, 'blog', error)) return;
     if (!parsed) {
       error.textContent = 'The blog isn’t built on this copy of the site. Run npm run blog:encrypt:op first.';
       error.hidden = false;
@@ -203,6 +209,7 @@ if (!encrypted && import.meta.env.PROD && process.env.CI) {
     view.innerHTML = '';
     history.replaceState(null, '', location.pathname);
     document.title = 'Blog';
+    resetAgree(document.getElementById('unlock') as HTMLFormElement);
     show(false);
     input.focus();
   });
@@ -212,6 +219,8 @@ if (!encrypted && import.meta.env.PROD && process.env.CI) {
   (async () => {
     try {
       if (!parsed) return;
+      // A saved unlock reopens by itself only if this browser accepted the current terms.
+      if (!accepted()) return await forgetKeys();
       const saved = await loadKey();
       if (saved) await unlockWith(saved, false);
     } catch {
