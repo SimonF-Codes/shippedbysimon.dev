@@ -41,6 +41,9 @@ jobs:
     # Pushes and manual runs always build; the daily run only when a demo is due to come down.
     if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.check.outputs.due == 'true') }}
     runs-on: ubuntu-latest
+    env:
+      # The gate (gate/, docs/private-content.md) is on once its Cloudflare secret exists.
+      GATE_ON: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && 'yes' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -66,11 +69,32 @@ jobs:
           DEMOS_ADMIN_KEY: ${{ secrets.DEMOS_ADMIN_KEY }}
           DEMO_01_PASSWORD: ${{ secrets.DEMO_01_PASSWORD }}
           DEMOS_MARKERS_FILE: ${{ runner.temp }}/demo-markers.txt
+      - name: Gate tests
+        if: env.GATE_ON == 'yes'
+        run: npm --prefix gate test
+      # Moves the sealed demos behind the gate and deploys it (on main; other
+      # branches only check that it builds). Same demo secrets as the step above.
+      - name: Put the demos behind the gate
+        if: env.GATE_ON == 'yes'
+        run: node scripts/gate-deploy.mjs
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GATE_SESSION_SECRET: ${{ secrets.GATE_SESSION_SECRET }}
+          FIREBASE_LOG_SA: ${{ secrets.FIREBASE_LOG_SA }}
+          PUBLIC_GATE_URL: ${{ vars.GATE_URL }}
+          DEMOS_ADMIN_KEY: ${{ secrets.DEMOS_ADMIN_KEY }}
+          DEMO_01_PASSWORD: ${{ secrets.DEMO_01_PASSWORD }}
       - name: Remove plain-text drafts
         run: rm -rf blog-drafts
       - run: npm run build
+        env:
+          PUBLIC_GATE_URL: ${{ env.GATE_ON == 'yes' && vars.GATE_URL || '' }}
       - name: Check the built site for private text
         run: node scripts/check-leaks.mjs "$RUNNER_TEMP/demo-markers.txt" dist
+      - name: Check no sealed demos are left on Pages once the gate holds them
+        if: env.GATE_ON == 'yes' && github.ref == 'refs/heads/main'
+        run: test ! -e dist/_private/demos
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: dist

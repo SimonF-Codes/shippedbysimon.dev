@@ -28,6 +28,8 @@ const ogImage = new URL('/og.png', Astro.site);
 // Everything the site loads is self-hosted, so it can be strict. The /demos/
 // page is the one exception, and only for what its demos need.
 const extra = (list: string[]) => (demos ? list : []);
+// The gate (gate/src/worker.js) that serves the sealed demos, when it's set up.
+const gate = import.meta.env.PUBLIC_GATE_URL ? [new URL(import.meta.env.PUBLIC_GATE_URL).origin] : [];
 const src = (name: string, base: string[], more: string[] = []) => [name, ...base, ...extra(more)].join(' ');
 const csp = [
   "default-src 'self'",
@@ -36,7 +38,7 @@ const csp = [
   src('style-src', ["'self'", "'unsafe-inline'"], demoHosts.style),
   src('img-src', ["'self'", 'data:'], ['blob:', ...demoHosts.img]),
   src('font-src', ["'self'"], ['data:', ...demoHosts.font]),
-  src('connect-src', ["'self'"], ['blob:', ...demoHosts.connect]),
+  src('connect-src', ["'self'"], ['blob:', ...gate, ...demoHosts.connect]),
   "base-uri 'none'",
   "form-action 'none'",
   "object-src 'none'",

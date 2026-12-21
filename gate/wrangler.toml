@@ -1,0 +1,27 @@
+# Copyright (c) 2026 Simon Fridlyand. All rights reserved. Proprietary; see LICENSE.
+# SPDX-License-Identifier: LicenseRef-Proprietary
+#
+# The gate Worker (see src/worker.js and docs/private-content.md).
+# Deployed by the deploy workflow on main (scripts/gate-deploy.mjs), never by hand.
+# Secrets (GATE_VERIFIERS, GATE_SESSION_SECRET, FIREBASE_LOG_SA) are sent with
+# each deploy from the GitHub Actions secrets; none of them is in this file.
+name = "shippedbysimon-gate"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+# The sealed files, copied into sealed/ by the deploy. The Worker runs first for
+# every request, so none of them is ever served without a valid session.
+[assets]
+directory = "./sealed"
+binding = "ASSETS"
+run_worker_first = true
+html_handling = "none"
+not_found_handling = "none"
+
+[vars]
+ALLOWED_ORIGINS = "https://shippedbysimon.dev"
+LOG_RAW_IP = "false"
+
+[observability]
+enabled = true
