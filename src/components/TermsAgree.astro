@@ -12,8 +12,8 @@ import { terms, effectiveLabel } from '../data/terms';
 <div class="terms-agree">
   <input id="terms-agree" name="terms-agree" type="checkbox" required data-terms-version={terms.version} />
   <label for="terms-agree">
-    {terms.agreeLabel}
-    <a href={terms.path} target="_blank" rel="noopener">Read the Terms of Access</a>
+    {terms.agreeLabel}{' '}
+    <a href={terms.path} target="_blank" rel="noopener">Read the Terms of Access</a>{' '}
     <span class="version">(version {terms.version}, {effectiveLabel})</span>
   </label>
 </div>
