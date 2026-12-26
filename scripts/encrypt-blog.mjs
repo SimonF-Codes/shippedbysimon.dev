@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Simon Fridlyand. All rights reserved. Proprietary; see LICENSE.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // Encrypts the Markdown posts in blog-drafts/ into src/data/blog.enc.json.
 //
 // blog-drafts/ is a clone of the private SimonF-Codes/shippedbysimon-blog-drafts

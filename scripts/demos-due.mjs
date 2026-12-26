@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Simon Fridlyand. All rights reserved. Proprietary; see LICENSE.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // For the scheduled deploy: is any demo due to come down today?
 // Writes due=true or due=false to $GITHUB_OUTPUT (or prints it locally),
 // so the daily run only rebuilds the site on a take-down day.

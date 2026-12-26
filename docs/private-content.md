@@ -73,6 +73,7 @@ browser:  /demos/ → POST gate/unlock { proof } → token → GET gate/b/demos/
 | A viewer passing on the password or the decrypted content | **No.** Anyone with the password sees everything behind it |
 | Revoking one viewer's access | **No.** Only rotating the password works, and old ciphertext in git history still opens with the old password |
 | Knowing who viewed it | With the gate: each unlock and each opened demo, with time, rough place and browser (not a name). Without it, no |
+| Proving a viewer agreed to the terms | **Partly.** Every unlock needs the click-to-agree box, but the only record is in the visitor's browser; the gate doesn't record acceptance yet |
 
 Per-viewer access and revocation still need one password per viewer. The gate adds the audit log and rate limits; see above.
 
@@ -87,6 +88,18 @@ Per-viewer access and revocation still need one password per viewer. The gate ad
 7. **Keep the public shell neutral.** The page title, description, share image, URL and headings are public. If it's sensitive that a demo *exists* for someone, don't put their name in any of those.
 8. **Mark gated pages `noindex`** (`<Base noindex>`) and leave them out of `src/pages/sitemap.xml.ts`.
 9. **Check for leaks before pushing.** Put a unique marker string in the private source and confirm it doesn't appear anywhere in `dist/`. The deploy should also fail if any marker shows up in plain text.
+10. **Every gated section and demo carries Simon's license notice.** The demo's own source (in the private drafts repo) starts with the copyright header and shows a visible "© <year> Simon Fridlyand. All rights reserved." line, and the page around it shows the same notice outside the encryption, with no client name in it. See LICENSE and CLAUDE.md for the wording.
+
+11. **Every gated section asks for agreement first.** Put `<TermsAgree />` (src/components/TermsAgree.astro) inside the lock form and call `agreed(form, '<page>', errorEl)` from src/scripts/terms.ts at the top of the submit handler, before any password is tried. Reopen a saved unlock by itself only when `accepted()` returns a record for the current terms version. The design museum does the same with its own copy (viewer/src/terms.js in the design-museum repo).
+
+## Terms of Access (click-to-agree)
+
+Visitors accept the Terms of Access (/terms/, text in `src/data/terms.ts`) before anything behind a password opens: an unticked, required box next to the password field, with a link to the full terms. The password isn't tried until the box is ticked.
+
+- **Record in the browser:** each acceptance is kept in localStorage under `site-terms` as `{ v, at, page }` (terms version, ISO time, which lock screen). The museum uses the same key, so one record covers the whole site. This is the visitor's own copy, not proof on Simon's side.
+- **Record on Simon's side:** only once the gate is live. Each unlock then sends `terms: forGate()` (`{ v, at }`) with the proof, and the gate refuses an unlock without the current version and writes `termsVersion` and `termsAcceptedAt` on the accessLog row. Passwords are never logged.
+- **Changing the terms:** edit `src/data/terms.ts`, bump `version` and `effective`, set the same `TERMS_VERSION` in the museum's viewer/src/terms.js and in the gate, and deploy. Saved unlocks stop reopening by themselves until the visitor agrees again.
+- **Limits:** the box is enforced in the page, so someone attacking the public ciphertext offline never sees it. The agreement binds people who use the site normally; the gate is what makes it unskippable. The terms are a plain-language draft and should be reviewed by a lawyer.
 
 ## Day-to-day
 

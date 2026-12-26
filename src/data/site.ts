@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Simon Fridlyand. All rights reserved. Proprietary; see LICENSE.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // Everything you'd normally want to edit lives in this file.
 // Lines marked TODO are drafts or placeholders; replace them with your own words.
 

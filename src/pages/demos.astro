@@ -1,6 +1,9 @@
 ---
+// Copyright (c) 2026 Simon Fridlyand. All rights reserved. Proprietary; see LICENSE.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 import { existsSync } from 'node:fs';
 import Base from '../layouts/Base.astro';
+import TermsAgree from '../components/TermsAgree.astro';
 
 // Built by `npm run demos:encrypt` (or the deploy workflow) and never committed.
 // A deploy without it fails rather than publishing an empty demos page.
@@ -23,6 +26,7 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
       <p class="muted">These are working versions of client and side projects. Enter the password you were given for your demo.</p>
       <noscript><p class="error">Unlocking the demos needs JavaScript.</p></noscript>
       <form id="unlock" autocomplete="off">
+        <TermsAgree />
         <label for="pw" class="sr-only">Password</label>
         <input id="pw" type="password" placeholder="Password" required autocomplete="current-password" />
         <button class="button primary" type="submit">Unlock</button>
@@ -47,7 +51,7 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
   .lock-icon { color: var(--accent); margin-bottom: 8px; }
   .lock-card h1 { font-size: 1.8rem; }
   h1:focus { outline: none; }
-  form { display: flex; gap: 10px; margin-top: 18px; }
+  form { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
   input {
     flex: 1;
     min-width: 0;
@@ -96,6 +100,8 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
 </style>
 
 <script>
+  import { agreed, accepted, resetAgree } from '../scripts/terms';
+
   // Two ways in, both checked here in the browser (see scripts/encrypt-demos.mjs):
   //   - the admin key opens the list of every demo, and any demo in it;
   //   - a demo's own password opens that one demo and nothing else.
@@ -406,7 +412,8 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
           `<div class="frame card"><div class="frame-bar"><span>${esc(demo.name)}</span>` +
           `<button type="button" class="button open-full">Full screen</button>` +
           `<button type="button" class="button primary close" aria-label="Close full screen">✕ Close</button></div>` +
-          `<iframe title="${esc(demo.name)} demo"></iframe></div>`
+          `<iframe title="${esc(demo.name)} demo"></iframe></div>` +
+          '<p class="note legal">© Simon Fridlyand. All rights reserved. This demo is shown for review only. Its code may not be copied, reused or redistributed without written permission.</p>'
         : '<div class="card soon"><p style="margin:0">This demo is being set up. Check back soon.</p></div>')
     );
   }
@@ -539,6 +546,8 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     error.hidden = true;
+    // Click-to-agree comes first: no password is tried until the terms are accepted.
+    if (!agreed(form, 'demos', error)) return;
     const button = form.querySelector('button')!;
     const done = () => { button.disabled = false; button.textContent = 'Unlock'; };
     button.disabled = true;
@@ -594,6 +603,7 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
     document.title = 'Demos';
     unlocked.hidden = true;
     locked.hidden = false;
+    resetAgree(form);
     input.focus();
   });
 
@@ -602,6 +612,8 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
   // Stay unlocked across reloads until the next deploy.
   (async () => {
     try {
+      // A saved unlock reopens by itself only if this browser accepted the current terms.
+      if (!accepted()) return await forgetKeys();
       if (GATE) {
         const g = await loadGate();
         if (!g || g.expires < Date.now() / 1000) return void (await forgetKeys());

@@ -1,0 +1,38 @@
+---
+// Copyright (c) 2026 Simon Fridlyand. All rights reserved. Proprietary; see LICENSE.
+// SPDX-License-Identifier: LicenseRef-Proprietary
+import Base from '../layouts/Base.astro';
+import { terms, effectiveLabel } from '../data/terms';
+---
+
+<Base title="Terms of Access" description="The terms every visitor accepts before opening private content on shippedbysimon.dev.">
+  <p class="eyebrow">Terms of Access</p>
+  <h1>{terms.title}</h1>
+  <p class="muted meta">Version {terms.version} · effective {effectiveLabel} · © {terms.owner}. All rights reserved.</p>
+  <p class="lead">
+    Some pages on this site are behind a password. Before anything behind a password opens, you’re asked to agree to these terms.
+    In short: it’s shown to you for review only, it belongs to {terms.owner}, and you may not copy, reuse, reverse engineer or share it.
+  </p>
+
+  <ol class="sections">
+    {terms.sections.map((s) => (
+      <li class="card">
+        <h2>{s.heading}</h2>
+        {'body' in s && s.body.map((p) => <p>{p}</p>)}
+        {'list' in s && <ul>{s.list.map((i) => <li>{i}</li>)}</ul>}
+      </li>
+    ))}
+  </ol>
+</Base>
+
+<style>
+  .meta { font: 0.85rem/1.5 var(--mono); }
+  .lead { font-size: 1.05rem; max-width: 68ch; }
+  .sections { list-style: none; padding: 0; display: grid; gap: 14px; margin-top: 24px; counter-reset: term; }
+  .sections > li { counter-increment: term; }
+  .sections h2 { font-size: 1.08rem; margin: 0 0 8px; }
+  .sections h2::before { content: counter(term) '. '; color: var(--accent); }
+  .sections p, .sections ul { margin: 0 0 8px; color: var(--muted); max-width: 72ch; }
+  .sections p:last-child, .sections ul:last-child { margin-bottom: 0; }
+  .sections ul { padding-left: 1.1em; }
+</style>

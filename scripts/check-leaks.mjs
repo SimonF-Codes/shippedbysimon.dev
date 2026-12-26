@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Simon Fridlyand. All rights reserved. Proprietary; see LICENSE.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 // Fails if any private string shows up in the built site.
 //
 //   node scripts/check-leaks.mjs <markers file> [dist folder]
