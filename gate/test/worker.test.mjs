@@ -6,7 +6,7 @@
 
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, createHash } from 'node:crypto';
+import { generateKeyPairSync, createHash, createSign } from 'node:crypto';
 import worker, { allowed, safePath } from '../src/worker.js';
 
 const ORIGIN = 'https://shippedbysimon.dev';
@@ -16,6 +16,20 @@ const proof = (pw) => createHash('sha256').update(`shippedbysimon-gate-v1\n${pw}
 const verifier = (pw) => createHash('sha256').update(proof(pw)).digest('hex');
 
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+// Stands in for Google's token signing key (published at the JWKS address).
+const google = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const GOOGLE_JWK = { ...google.publicKey.export({ format: 'jwk' }), kid: 'test-kid', alg: 'RS256', use: 'sig' };
+const PROJECT = 'test-proj';
+const ADMIN_EMAIL = 'owner@example.com';
+function idToken(claims = {}, { key = google.privateKey, kid = 'test-kid' } = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  const b = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const body = `${b({ alg: 'RS256', kid, typ: 'JWT' })}.${b({
+    iss: `https://securetoken.google.com/${PROJECT}`, aud: PROJECT, sub: 'uid-1', iat: now - 10, exp: now + 3600, auth_time: now - 10,
+    email: ADMIN_EMAIL, email_verified: true, firebase: { sign_in_provider: 'google.com' }, ...claims,
+  })}`;
+  return `${body}.${createSign('RSA-SHA256').update(body).sign(key).toString('base64url')}`;
+}
 const SA = { project_id: 'test-proj', client_email: 'logger@test-proj.iam.gserviceaccount.com', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) };
 
 const manifest = { v: 1, iterations: 600000, admin: { salt: 'a', iv: 'b', data: 'c' }, gates: [{ id: 'demo-01', salt: 's1', iv: 'i', data: 'd' }, { id: 'demo-02', salt: 's2', iv: 'i', data: 'd' }] };
@@ -34,6 +48,9 @@ let waits;
 
 function fakeFetch(url, init = {}) {
   const u = String(url);
+  if (u.startsWith('https://www.googleapis.com/service_accounts/v1/jwk/')) {
+    return Promise.resolve(new Response(JSON.stringify({ keys: [GOOGLE_JWK] }), { headers: { 'Cache-Control': 'public, max-age=20000' } }));
+  }
   if (u === 'https://oauth2.googleapis.com/token') {
     assert.match(String(init.body), /assertion=[\w-]+\.[\w-]+\.[\w-]+/);
     return Promise.resolve(Response.json({ access_token: 'fake-google-token', expires_in: 3600 }));
@@ -71,6 +88,9 @@ beforeEach(() => {
     GATE_SESSION_SECRET: 'session-secret-for-tests-only-0123456789abcdef',
     FIREBASE_LOG_SA: JSON.stringify(SA),
     ALLOWED_ORIGINS: ORIGIN,
+    ALLOW_PASSWORD_UNLOCK: 'true',
+    GATE_ADMIN_EMAIL: ADMIN_EMAIL,
+    TERMS_VERSION: '1',
     ASSETS: { fetch: async (req) => (files.has(new URL(req.url).pathname) ? new Response(files.get(new URL(req.url).pathname)) : new Response('nope', { status: 404 })) },
   };
 });
@@ -211,4 +231,112 @@ test('without Firestore it still works and logs to the Worker console', async ()
     console.log = orig;
   }
   assert.equal(lines.filter((l) => l.startsWith('access ')).length, 2);
+});
+
+// ---------- sign-in sessions ----------
+
+const TERMS = { v: '1', at: '2026-12-26T06:00:00.000Z' };
+const signIn = (token, extra = {}) => call('/session', { method: 'POST', body: { idToken: token, terms: TERMS }, ...extra });
+function grant(email, demos) {
+  docs.set(`grants/${email}`, { demos: { mapValue: { fields: Object.fromEntries(demos.map((id) => [id, { mapValue: { fields: { name: { stringValue: id }, password: { stringValue: 'x' } } } }])) } } });
+}
+
+test('the admin signed in with Google gets everything, and the log names them', async () => {
+  delete env.ALLOW_PASSWORD_UNLOCK;
+  const res = await signIn(idToken());
+  assert.equal(res.status, 200);
+  const s = await res.json();
+  assert.equal(s.scope, 'admin');
+  assert.equal(s.email, ADMIN_EMAIL);
+  assert.ok(s.expires - Date.now() / 1000 <= 12 * 3600 + 5);
+  assert.equal((await (await call('/b/demos/manifest.json', { token: s.token })).json()).gates.length, 2);
+  assert.equal((await call('/b/museum/museum.sealed.json', { token: s.token })).status, 200);
+  assert.equal((await call('/log', { token: s.token })).status, 200);
+  const rows = logRows();
+  assert.ok(rows.some((r) => r.event === 'signin' && r.result === 'ok' && r.email === ADMIN_EMAIL && r.provider === 'google.com' && r.termsVersion === '1'));
+  assert.ok(rows.some((r) => r.event === 'open' && r.target === 'museum' && r.email === ADMIN_EMAIL));
+});
+
+test("the admin's address signed in by emailed link is not the admin", async () => {
+  const res = await signIn(idToken({ firebase: { sign_in_provider: 'password' } }));
+  assert.equal(res.status, 403);
+});
+
+test('an invited address gets only the demos shared with it', async () => {
+  grant('client@example.org', ['demo-01']);
+  const res = await signIn(idToken({ email: 'Client@Example.org', firebase: { sign_in_provider: 'password' } }));
+  assert.equal(res.status, 200);
+  const s = await res.json();
+  assert.deepEqual([s.scope, s.demos], ['invited', ['demo-01']]);
+  const m = await (await call('/b/demos/manifest.json', { token: s.token })).json();
+  assert.deepEqual(m.gates.map((g) => g.id), ['demo-01']);
+  assert.equal(m.admin, undefined);
+  assert.equal((await call('/b/demos/demo-01.json', { token: s.token })).status, 200);
+  assert.equal((await call('/b/demos/demo-01/ab12.bin', { token: s.token })).status, 200);
+  assert.equal((await call('/b/demos/demo-02.json', { token: s.token })).status, 403);
+  assert.equal((await call('/b/museum/museum.sealed.json', { token: s.token })).status, 403);
+  assert.equal((await call('/log', { token: s.token })).status, 403);
+  assert.ok(logRows().some((r) => r.event === 'open' && r.target === 'demo-01' && r.email === 'client@example.org'));
+});
+
+test('strangers, bad tokens and missing terms are turned away and logged', async () => {
+  assert.equal((await call('/session', { method: 'POST', body: { idToken: idToken() } })).status, 428);
+  assert.equal((await signIn(idToken({ email: 'stranger@example.net' }))).status, 403);
+  assert.equal((await signIn(idToken({ email_verified: false }))).status, 403);
+  assert.equal((await signIn(idToken({ aud: 'other-project' }))).status, 401);
+  assert.equal((await signIn(idToken({ exp: Math.floor(Date.now() / 1000) - 5 }))).status, 401);
+  const forged = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey;
+  assert.equal((await signIn(idToken({}, { key: forged }))).status, 401);
+  const results = logRows().map((r) => r.result);
+  assert.ok(results.includes('not-invited') && results.includes('unverified') && results.includes('bad-sign-in') && results.includes('no-terms'));
+});
+
+test('repeated failed sign-ins are slowed down too', async () => {
+  for (let i = 0; i < 5; i++) await signIn(idToken({ email: `nobody${i}@example.net` }));
+  assert.equal((await signIn(idToken())).status, 429);
+});
+
+test('with the password route off, passwords and old password sessions do nothing', async () => {
+  const { token } = await (await unlock(DEMO1)).json(); // made while the route was on
+  delete env.ALLOW_PASSWORD_UNLOCK;
+  assert.equal((await unlock(DEMO1)).status, 410);
+  assert.equal((await call('/b/demos/demo-01.json', { token })).status, 401);
+});
+
+test('a share link lets anyone signed in open that one demo, and records them', async () => {
+  const secret = 'S3cretSecretSecretSecret_x';
+  docs.set('shareLinks/abc12345', {
+    demo: { stringValue: 'demo-01' }, name: { stringValue: 'Store finder' }, password: { stringValue: 'pw-from-admin' },
+    active: { booleanValue: true }, expires: { stringValue: '2099-01-01' },
+    secretHash: { stringValue: createHash('sha256').update(secret).digest('hex') },
+  });
+  const guest = idToken({ email: 'guest@example.com' });
+  assert.equal((await signIn(guest)).status, 403); // no link, no access
+  const res = await call('/session', { method: 'POST', body: { idToken: guest, terms: TERMS, share: `abc12345.${secret}` } });
+  assert.equal(res.status, 200);
+  const s = await res.json();
+  assert.deepEqual(s.demos, ['demo-01']);
+  const g = docs.get('grants/guest@example.com');
+  assert.equal(g.demos.mapValue.fields['demo-01'].mapValue.fields.via.stringValue, 'share:abc12345');
+  // Later visits work without the link (it's their grant now), until the admin removes it.
+  assert.equal((await signIn(guest)).status, 200);
+  assert.ok(!JSON.stringify([...docs].filter(([k]) => k.startsWith('accessLog/'))).includes(secret), 'the secret is never logged');
+  assert.ok(logRows().some((r) => r.result === 'ok' && r.via === 'share:abc12345' && r.email === 'guest@example.com'));
+});
+
+test('a wrong, switched-off or expired share link opens nothing', async () => {
+  const secret = 'S3cretSecretSecretSecret_y';
+  const link = (active, expires) => docs.set('shareLinks/def67890', {
+    demo: { stringValue: 'demo-01' }, password: { stringValue: 'p' }, active: { booleanValue: active }, expires: { stringValue: expires },
+    secretHash: { stringValue: createHash('sha256').update(secret).digest('hex') },
+  });
+  const t = idToken({ email: 'other@example.com' });
+  const tryLink = (code) => call('/session', { method: 'POST', body: { idToken: t, terms: TERMS, share: code } });
+  link(true, '2099-01-01');
+  assert.equal((await tryLink('def67890.' + 'x'.repeat(26))).status, 403);
+  link(false, '2099-01-01');
+  assert.equal((await tryLink(`def67890.${secret}`)).status, 403);
+  link(true, '2020-01-01');
+  assert.equal((await tryLink(`def67890.${secret}`)).status, 403);
+  assert.equal(docs.has('grants/other@example.com'), false);
 });

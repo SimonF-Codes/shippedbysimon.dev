@@ -7,8 +7,9 @@
 // forgets them all.
 
 import { tokenVault, idbKV } from './store/vault.js';
+import { sealedFetch, sealedUrl, forgetSession } from './gate-client.js';
 
-const MANIFEST = '/_private/projects/manifest.json';
+const MANIFEST = sealedUrl('projects', 'manifest.json', '/_private/projects/manifest.json');
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -20,7 +21,7 @@ export const vault = tokenVault(idbKV('site-vault'));
 let manifest = null;
 async function loadManifest() {
   if (manifest) return manifest;
-  const r = await fetch(MANIFEST, { cache: 'no-cache' });
+  const r = await sealedFetch(MANIFEST);
   if (!r.ok) throw new Error('missing');
   return (manifest = await r.json());
 }
@@ -61,7 +62,7 @@ export async function unlock(password, onStep = () => {}) {
 // The museum keeps a derived key per sealed file (museum and admin layer), keyed by salt.
 async function openMuseum(url, password) {
   for (const [slot, file] of [['museum', 'museum.sealed.json'], ['admin', 'admin.sealed.json']]) {
-    const r = await fetch(url + file, { cache: 'no-cache' });
+    const r = await sealedFetch(sealedUrl('museum', file, url + file));
     if (!r.ok) continue;
     const sealed = await r.json();
     const key = await derive(password, fromB64(sealed.salt), sealed.iter);
@@ -71,5 +72,6 @@ async function openMuseum(url, password) {
 }
 
 export async function lock() {
-  await Promise.all([keys.del('projects'), museumKeys.del('museum'), museumKeys.del('admin'), vault.lock()]).catch(() => {});
+  manifest = null;
+  await Promise.all([keys.del('projects'), museumKeys.del('museum'), museumKeys.del('admin'), vault.lock(), forgetSession()]).catch(() => {});
 }

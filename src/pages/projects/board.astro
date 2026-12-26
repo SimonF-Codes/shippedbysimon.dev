@@ -11,12 +11,6 @@ import Base from '../../layouts/Base.astro';
       <p class="eyebrow">Boards</p>
       <h1>Private</h1>
       <p><a class="button primary" href="/account/?next=/projects/board/">Sign in</a></p>
-      <p class="muted">Or use the admin key:</p>
-      <form id="b-unlock" autocomplete="off">
-        <label for="b-pw" class="sr-only">Admin key</label>
-        <input id="b-pw" type="password" placeholder="Admin key" required autocomplete="current-password" />
-        <button class="button" type="submit">Unlock</button>
-      </form>
       <p id="b-lock-msg" class="msg" role="status"></p>
     </div>
   </section>
@@ -57,9 +51,9 @@ import Base from '../../layouts/Base.astro';
   .center { display: grid; place-items: center; min-height: 50vh; }
   .narrow { max-width: 460px; width: 100%; padding: 30px 26px; }
   .narrow h1 { font-size: 1.6rem; }
-  form#b-unlock, form#b-token-form { display: flex; gap: 10px; margin-top: 16px; }
+  form#b-token-form { display: flex; gap: 10px; margin-top: 16px; }
   input, select, textarea { padding: 8px 10px; border-radius: 10px; border: 1px solid var(--field-line); background: var(--bg); color: var(--text); font: inherit; min-width: 0; }
-  #b-unlock input, #b-token-form input { flex: 1; }
+  #b-token-form input { flex: 1; }
   .msg { margin: 10px 0 0; color: var(--muted); font-size: 0.92rem; }
   .b-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
   .b-actions { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
@@ -284,18 +278,6 @@ import Base from '../../layouts/Base.astro';
   }
 
   // ---------- events ----------
-  $('b-unlock').addEventListener('submit', async (e: Event) => {
-    e.preventDefault();
-    $('b-lock-msg').textContent = 'Checking…';
-    try {
-      await unlock($('b-pw').value);
-      $('b-pw').value = '';
-      $('b-lock-msg').textContent = '';
-      start();
-    } catch {
-      $('b-lock-msg').textContent = "That key didn't open it.";
-    }
-  });
   $('b-token-form').addEventListener('submit', async (e: Event) => {
     e.preventDefault();
     try {

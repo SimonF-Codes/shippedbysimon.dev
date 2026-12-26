@@ -174,3 +174,41 @@ export async function unlockFromAccount(wanted = '') {
     return null;
   }
 }
+
+// ---------- share links (admin only; the rules and the gate enforce it) ----------
+// A share link opens one demo for anyone who signs in with it. Firestore keeps only a hash of
+// its secret (shareLinks/{id}), so the link itself exists only in the admin's browser when it's
+// made and wherever the admin sends it. The gate checks it at sign-in and adds the demo to that
+// person's own grant, so each person shows in the invite list and can be removed alone.
+
+const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const hexOf = (buf) => [...new Uint8Array(buf)].map((x) => x.toString(16).padStart(2, '0')).join('');
+
+export async function shareLinks() {
+  const { f, db } = await init();
+  const snap = await f.getDocs(f.collection(db, 'shareLinks'));
+  return snap.docs.map((d) => ({ id: d.id, demo: d.data().demo, name: d.data().name, active: d.data().active === true, expires: d.data().expires || '' }));
+}
+
+// Returns the link to send. `demo` is { id, name, password, expires } from openAllDemos().
+export async function makeShareLink(demo) {
+  const { f, db } = await init();
+  const id = hexOf(crypto.getRandomValues(new Uint8Array(6)));
+  const secret = b64url(crypto.getRandomValues(new Uint8Array(24)));
+  const secretHash = hexOf(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret)));
+  await f.setDoc(f.doc(db, 'shareLinks', id), {
+    demo: demo.id,
+    name: demo.name,
+    password: demo.password,
+    expires: demo.expires || '',
+    secretHash,
+    active: true,
+    created: f.serverTimestamp(),
+  });
+  return `${location.origin}/demos/#share=${id}.${secret}`;
+}
+
+export async function setShareLinkActive(id, active) {
+  const { f, db } = await init();
+  await f.updateDoc(f.doc(db, 'shareLinks', id), { active, updated: f.serverTimestamp() });
+}

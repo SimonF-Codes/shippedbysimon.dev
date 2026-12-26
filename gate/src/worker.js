@@ -12,28 +12,40 @@
 // Firebase console). The files stay encrypted here too: the gate never sees a
 // password or plain content.
 //
-//   POST /unlock          { proof, target }  ->  { token, scope, expires }
+//   POST /session         { idToken, terms, share? }  ->  { token, scope, demos, email, expires }
 //   GET  /b/<bundle>/...  sealed files, with  Authorization: Bearer <token>
 //   GET  /log?limit=100   the access log (admin token only)
+//   POST /unlock          { proof, target }   only with ALLOW_PASSWORD_UNLOCK = "true"
 //
-// proof = base64(SHA-256("shippedbysimon-gate-v1\n" + password)), made in the
-// browser, so the password itself never leaves it. GATE_VERIFIERS holds
-// hex(SHA-256(proof)) for each scope ("admin", "demo-01", ...), computed in the
-// deploy workflow from the Actions secrets (scripts/gate-deploy.mjs).
+// Sign-in, not passwords: the browser signs in with Firebase (Google for the admin, an emailed
+// link for invited people) and sends its ID token. The gate checks the token's signature with
+// Google's published keys, then decides: GATE_ADMIN_EMAIL signed in with Google is the admin
+// (everything); anyone else gets the demos listed for their verified address in the Firestore
+// document grants/{email}. The decryption keys still come from Firestore in the browser
+// (src/scripts/auth.js), under the Firestore rules; the gate only decides who gets the files.
+//
+// The old password route (/unlock) takes proof = base64(SHA-256("shippedbysimon-gate-v1\n" +
+// password)); GATE_VERIFIERS holds hex(SHA-256(proof)) per scope. It's off unless turned on.
 //
 // Settings (wrangler.toml vars and secrets):
-//   GATE_VERIFIERS       secret, JSON { scope: hex }
 //   GATE_SESSION_SECRET  secret, signs session tokens and salts visitor hashes
-//   FIREBASE_LOG_SA      secret, the service account JSON that writes the log
-//                        (left out: rows only go to the Worker's own logs)
+//   GATE_ADMIN_EMAIL     secret, the admin's Google address
+//   FIREBASE_LOG_SA      secret, the service account JSON that reads grants and writes the log
+//   FIREBASE_PROJECT_ID  var, the Firebase project (default: the service account's project)
+//   TERMS_VERSION        var, the Terms of Access version a session needs (src/data/terms.ts)
+//   GATE_VERIFIERS       secret, JSON { scope: hex }, for the password route only
 //   ALLOWED_ORIGINS      var, comma-separated (default https://shippedbysimon.dev)
 //   LOG_RAW_IP           var, "true" to store visitors' IP addresses (default: hashed only)
+//   ALLOW_PASSWORD_UNLOCK var, "true" to keep the old password route open
 
 const enc = new TextEncoder();
 const MAX_WRONG = 5; // wrong passwords per visitor ...
 const WINDOW_MS = 15 * 60 * 1000; // ... per 15 minutes
-const TOKEN_TTL_S = 7 * 24 * 3600;
-const SCOPE = /^(admin|museum|demo-[a-z0-9]+(-[a-z0-9]+)*)$/;
+const TOKEN_TTL_S = 7 * 24 * 3600; // password sessions
+const SIGNIN_TTL_S = 12 * 3600; // sign-in sessions: an invite removed stops working within 12 hours
+const JWKS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+const DEMO = /^demo-[a-z0-9]+(-[a-z0-9]+)*$/;
+const SCOPE = /^(admin|museum|invited|demo-[a-z0-9]+(-[a-z0-9]+)*)$/;
 const BUNDLES = {
   // Demos: the admin opens all of them, a demo's own password only that demo.
   demos: { scopes: null },
@@ -62,14 +74,135 @@ async function handle(request, env, ctx) {
   if (origin && !head['Access-Control-Allow-Origin']) return json({ error: 'origin' }, 403, head);
 
   if (url.pathname === '/robots.txt') return new Response('User-agent: *\nDisallow: /\n', { headers: { 'Content-Type': 'text/plain' } });
-  if (url.pathname === '/unlock' && request.method === 'POST') return unlock(request, env, ctx, head);
+  if (url.pathname === '/session' && request.method === 'POST') return signIn(request, env, ctx, head);
+  if (url.pathname === '/unlock' && request.method === 'POST') {
+    if (env.ALLOW_PASSWORD_UNLOCK !== 'true') return json({ error: 'sign in instead' }, 410, head);
+    return unlock(request, env, ctx, head);
+  }
   if (request.method !== 'GET' && request.method !== 'HEAD') return json({ error: 'method' }, 405, head);
   if (url.pathname === '/log') return readLog(request, env, head, url);
   if (url.pathname.startsWith('/b/')) return serve(request, env, ctx, head, url);
   return json({ error: 'not found' }, 404, head);
 }
 
-// ---------- unlock ----------
+// ---------- sign-in sessions ----------
+
+async function signIn(request, env, ctx, head) {
+  const meta = await visitor(request, env);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'bad request' }, 400, head);
+  }
+  const limits = limiter(env);
+  const wait = await limits.check(meta.ipHash);
+  if (wait > 0) {
+    log(env, ctx, { event: 'signin', result: 'limited', ...meta.row });
+    return json({ error: 'limited', retryAfter: wait }, 429, { ...head, 'Retry-After': String(wait) });
+  }
+  const refuse = (status, result, extra = {}) => {
+    ctx.waitUntil(limits.fail(meta.ipHash).catch((e) => console.error('limit write', e)));
+    log(env, ctx, { event: 'signin', result, ...extra, ...meta.row });
+    return json({ error: result }, status, head);
+  };
+
+  const project = projectId(env);
+  const claims = project && typeof body?.idToken === 'string' ? await verifyIdToken(body.idToken, project).catch(() => null) : null;
+  if (!claims) return refuse(401, 'bad-sign-in');
+  const email = String(claims.email || '').toLowerCase();
+  const provider = claims.firebase?.sign_in_provider || '';
+  const who = { email, provider };
+  if (!email || claims.email_verified !== true) return refuse(403, 'unverified', who);
+
+  const want = env.TERMS_VERSION || '';
+  const terms = body?.terms && typeof body.terms.v === 'string' ? { v: body.terms.v.slice(0, 20), at: String(body.terms.at || '').slice(0, 40) } : null;
+  if (want && terms?.v !== want) {
+    log(env, ctx, { event: 'signin', result: 'no-terms', ...who, ...meta.row });
+    return json({ error: 'terms', version: want }, 428, head);
+  }
+
+  const admin = (env.GATE_ADMIN_EMAIL || '').toLowerCase();
+  let scope = '';
+  let demos = [];
+  if (admin && email === admin && provider === 'google.com') scope = 'admin';
+  let via = '';
+  if (!scope) {
+    const store = firestore(env);
+    // A share link (made by the admin on /account/): anyone signed in who holds it gets that one
+    // demo, written into their own grant so it's listed, logged and removable like any invite.
+    const share = typeof body?.share === 'string' ? /^([a-z0-9]{8,32})\.([A-Za-z0-9_-]{20,64})$/.exec(body.share) : null;
+    if (share && store) {
+      const link = await store.get('shareLinks', share[1]).catch(() => null);
+      const today = new Date().toISOString().slice(0, 10);
+      const good = link && link.active === true && DEMO.test(link.demo || '') && typeof link.secretHash === 'string' && safeEqual(await sha256Hex(share[2]), link.secretHash) && (!link.expires || link.expires > today);
+      if (!good) return refuse(403, 'bad-share-link', { ...who, shareLink: share[1] });
+      const grant = (await store.get('grants', email).catch(() => null)) || {};
+      const mine = { ...(grant.demos || {}) };
+      if (!mine[link.demo]) {
+        mine[link.demo] = { name: String(link.name || link.demo), password: String(link.password || ''), via: `share:${share[1]}` };
+        await store.set('grants', email, { demos: mine, updated: new Date() });
+      }
+      via = `share:${share[1]}`;
+    }
+    const grant = store ? await store.get('grants', email).catch(() => null) : null;
+    demos = Object.keys(grant?.demos || {}).filter((id) => DEMO.test(id)).sort();
+    if (demos.length) scope = 'invited';
+  }
+  if (!scope) return refuse(403, 'not-invited', who);
+
+  const session = randomId();
+  const expires = Math.floor(Date.now() / 1000) + SIGNIN_TTL_S;
+  const token = await makeToken(env, { s: scope, d: demos, u: email, e: expires, i: session });
+  log(env, ctx, { event: 'signin', result: 'ok', scope, demos: demos.join(','), via, session, termsVersion: terms?.v, termsAcceptedAt: terms?.at, ...who, ...meta.row });
+  return json({ token, scope, demos, email, expires }, 200, head);
+}
+
+const projectId = (env) => {
+  if (env.FIREBASE_PROJECT_ID) return env.FIREBASE_PROJECT_ID;
+  try {
+    return JSON.parse(env.FIREBASE_LOG_SA || '{}').project_id || '';
+  } catch {
+    return '';
+  }
+};
+
+let jwks = null; // { keys: Map(kid -> CryptoKey), until }
+
+async function googleKey(kid) {
+  const now = Date.now();
+  if (!jwks || jwks.until < now || !jwks.keys.has(kid)) {
+    const res = await fetch(JWKS_URL);
+    if (!res.ok) throw new Error(`Google keys ${res.status}`);
+    const maxAge = Number(/max-age=(\d+)/.exec(res.headers.get('Cache-Control') || '')?.[1] || 3600);
+    const keys = new Map();
+    for (const k of (await res.json()).keys || []) {
+      keys.set(k.kid, await crypto.subtle.importKey('jwk', { kty: k.kty, n: k.n, e: k.e, alg: 'RS256', ext: true }, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']));
+    }
+    jwks = { keys, until: now + Math.min(maxAge, 6 * 3600) * 1000 };
+  }
+  return jwks.keys.get(kid) || null;
+}
+
+// Checks a Firebase ID token the way Firebase documents it: RS256 signed by one of Google's
+// current keys, for this project, issued by its token service, not expired, with a subject.
+export async function verifyIdToken(token, project) {
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const header = JSON.parse(new TextDecoder().decode(fromB64url(parts[0])));
+  if (header.alg !== 'RS256' || typeof header.kid !== 'string') return null;
+  const key = await googleKey(header.kid);
+  if (!key) return null;
+  const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, fromB64url(parts[2]), enc.encode(`${parts[0]}.${parts[1]}`));
+  if (!ok) return null;
+  const c = JSON.parse(new TextDecoder().decode(fromB64url(parts[1])));
+  const now = Math.floor(Date.now() / 1000);
+  if (c.aud !== project || c.iss !== `https://securetoken.google.com/${project}`) return null;
+  if (typeof c.sub !== 'string' || !c.sub || c.exp <= now || c.iat > now + 300 || (c.auth_time && c.auth_time > now + 300)) return null;
+  return c;
+}
+
+// ---------- unlock (password route, off by default) ----------
 
 async function unlock(request, env, ctx, head) {
   const meta = await visitor(request, env);
@@ -118,7 +251,7 @@ async function serve(request, env, ctx, head, url) {
   if (!conf || !safePath(rest)) return json({ error: 'not found' }, 404, head);
   const auth = await readToken(request, env);
   if (!auth) return json({ error: 'locked' }, 401, head);
-  if (!allowed(auth.s, bundle, rest, conf)) return json({ error: 'forbidden' }, 403, head);
+  if (!allowed(auth, bundle, rest, conf)) return json({ error: 'forbidden' }, 403, head);
 
   const res = await env.ASSETS.fetch(new Request(new URL(`/${bundle}/${rest}`, url.origin), { method: 'GET' }));
   if (!res.ok) return json({ error: 'not found' }, 404, head);
@@ -127,7 +260,7 @@ async function serve(request, env, ctx, head, url) {
   const opened = bundle === 'demos' ? rest.match(/^(demo-[a-z0-9-]+)\.json$/)?.[1] : bundle === 'museum' && rest === 'museum.sealed.json' ? 'museum' : '';
   if (opened) {
     const meta = await visitor(request, env);
-    log(env, ctx, { event: 'open', scope: auth.s, target: opened, session: auth.i, ...meta.row });
+    log(env, ctx, { event: 'open', scope: auth.s, target: opened, session: auth.i, email: auth.u, ...meta.row });
   }
 
   const headers = {
@@ -141,18 +274,24 @@ async function serve(request, env, ctx, head, url) {
     // A demo's visitor gets only their own gate: no admin bundle, no other demo's
     // wrapped key to guess at.
     const m = await res.json();
-    const mine = { v: m.v, iterations: m.iterations, gates: (m.gates || []).filter((g) => g.id === auth.s) };
+    const ids = demoIds(auth);
+    const mine = { v: m.v, iterations: m.iterations, gates: (m.gates || []).filter((g) => ids.includes(g.id)) };
     return new Response(JSON.stringify(mine), { headers: { ...headers, 'Content-Type': 'application/json' } });
   }
   return new Response(request.method === 'HEAD' ? null : res.body, { headers });
 }
 
-export function allowed(scope, bundle, rest, conf = BUNDLES[bundle]) {
+// The demos a session may open: an invited account's list, or a demo password's own demo.
+const demoIds = (auth) => (auth.s === 'invited' ? auth.d || [] : DEMO.test(auth.s) ? [auth.s] : []);
+
+export function allowed(auth, bundle, rest, conf = BUNDLES[bundle]) {
+  if (typeof auth === 'string') auth = { s: auth };
   if (!conf) return false;
-  if (scope === 'admin') return true;
-  if (conf.scopes) return conf.scopes.includes(scope);
-  if (!scope.startsWith('demo-')) return false;
-  return rest === 'manifest.json' || rest === `${scope}.json` || rest.startsWith(`${scope}/`);
+  if (auth.s === 'admin') return true;
+  if (conf.scopes) return conf.scopes.includes(auth.s);
+  const ids = demoIds(auth);
+  if (!ids.length) return false;
+  return rest === 'manifest.json' || ids.some((id) => rest === `${id}.json` || rest.startsWith(`${id}/`));
 }
 
 export function safePath(p) {
@@ -271,7 +410,9 @@ async function readToken(request, env) {
     return null;
   }
   if (!SCOPE.test(p.s) || typeof p.e !== 'number' || p.e < Date.now() / 1000) return null;
-  // A changed password (new verifier) ends the sessions it opened.
+  if (p.u) return Array.isArray(p.d) ? p : null; // a sign-in session
+  // A password session: a changed password (new verifier) ends the sessions it opened.
+  if (env.ALLOW_PASSWORD_UNLOCK !== 'true') return null;
   const v = readVerifiers(env)[p.s];
   if (!v || v.slice(0, 12) !== p.v) return null;
   return p;
@@ -344,20 +485,26 @@ export function toFields(obj) {
     if (v instanceof Date) out[k] = { timestampValue: v.toISOString() };
     else if (typeof v === 'number') out[k] = Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
     else if (typeof v === 'boolean') out[k] = { booleanValue: v };
+    else if (v && typeof v === 'object' && !Array.isArray(v)) out[k] = { mapValue: { fields: toFields(v) } };
     else if (v != null) out[k] = { stringValue: String(v) };
   }
   return out;
 }
 
+function fromValue(v) {
+  if ('timestampValue' in v) return v.timestampValue;
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return v.doubleValue;
+  if ('booleanValue' in v) return v.booleanValue;
+  if ('stringValue' in v) return v.stringValue;
+  if ('mapValue' in v) return fromFields(v.mapValue.fields || {});
+  if ('arrayValue' in v) return (v.arrayValue.values || []).map(fromValue);
+  return null;
+}
+
 export function fromFields(fields) {
   const out = {};
-  for (const [k, v] of Object.entries(fields)) {
-    if ('timestampValue' in v) out[k] = v.timestampValue;
-    else if ('integerValue' in v) out[k] = Number(v.integerValue);
-    else if ('doubleValue' in v) out[k] = v.doubleValue;
-    else if ('booleanValue' in v) out[k] = v.booleanValue;
-    else if ('stringValue' in v) out[k] = v.stringValue;
-  }
+  for (const [k, v] of Object.entries(fields)) out[k] = fromValue(v);
   return out;
 }
 

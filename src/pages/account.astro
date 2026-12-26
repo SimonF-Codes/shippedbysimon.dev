@@ -1,13 +1,15 @@
 ---
 import Base from '../layouts/Base.astro';
+import TermsAgree from '../components/TermsAgree.astro';
 import { firebaseConfig } from '../data/firebase';
 const signIn = Boolean(firebaseConfig);
 ---
 
-<!-- The one place to sign in. Google opens everything for the admin; invited people sign in with
-     a link emailed to them (any address) and see the demos shared with them; a demo password
-     still works on /demos/ without an account, and the admin key works here as a fallback.
-     Nothing private is in this page: what an account may read is decided by the database's rules. -->
+<!-- The one place to sign in, and the only way into anything private: there are no password
+     boxes. Google opens everything for the admin; invited people sign in with a link emailed to
+     them (any address) and see the demos shared with them. The Terms of Access box comes first.
+     Nothing private is in this page: what an account may read is decided by the database's rules,
+     and with the gate on, which sealed files it gets is decided by the gate (gate/src/worker.js). -->
 <Base title="Sign in" description="Sign in." noindex auth="signin">
   <section class="center">
     <div class="card narrow">
@@ -21,6 +23,7 @@ const signIn = Boolean(firebaseConfig);
         <h1 tabindex="-1">Sign in</h1>
         {signIn && (
           <>
+            <form id="a-terms" class="terms-form" autocomplete="off" onsubmit="return false"><TermsAgree /></form>
             <button id="a-google" class="button primary wide" type="button">
               <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.4a4.6 4.6 0 0 1-2 3v2.5h3.2c1.9-1.7 3-4.3 3-7.3zM12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3.1v2.6A10 10 0 0 0 12 22zM6.4 14a6 6 0 0 1 0-3.9V7.4H3.1a10 10 0 0 0 0 9.1L6.4 14zM12 6c1.5 0 2.8.5 3.8 1.5l2.9-2.9A10 10 0 0 0 3.1 7.4L6.4 10C7.2 7.8 9.4 6 12 6z" /></svg>
               Continue with Google
@@ -33,17 +36,8 @@ const signIn = Boolean(firebaseConfig);
             </form>
           </>
         )}
-        {!signIn && <p class="muted">Use your admin key below. Have a demo password? Open <a href="/demos/">Demos</a>.</p>}
+        {!signIn && <p class="muted">Sign-in isn't set up on this build of the site yet.</p>}
         <p id="a-out-msg" class="msg" role="status" aria-live="polite"></p>
-        {signIn && <p class="muted small">Have a demo password? You don't need an account: open <a href="/demos/">Demos</a>.</p>}
-        <details id="a-key" class="key" open={!signIn}>
-          <summary>Use the admin key instead</summary>
-          <form id="a-key-form" autocomplete="off">
-            <label for="a-key-pw" class="sr-only">Admin key</label>
-            <input id="a-key-pw" type="password" placeholder="Admin key" required autocomplete="current-password" />
-            <button class="button" type="submit">Unlock</button>
-          </form>
-        </details>
       </div>
 
       <div id="a-ask-email" hidden>
@@ -77,9 +71,20 @@ const signIn = Boolean(firebaseConfig);
       </div>
     </div>
 
+    <div id="a-shares" class="card narrow" hidden>
+      <h2>Share links</h2>
+      <p class="muted">Anyone with a share link can open that one demo after they accept the terms and sign in with Google or their email. Each person then shows under Invite someone, where you can remove them. Turn a link off to stop new people using it.</p>
+      <form id="a-share-form" autocomplete="off">
+        <label for="a-share-demo" class="sr-only">Demo</label>
+        <select id="a-share-demo"></select>
+        <button class="button primary" type="submit">Make a link</button>
+      </form>
+      <p id="a-share-new" class="msg" role="status" aria-live="polite"></p>
+      <ul id="a-share-list" class="invited"></ul>
+    </div>
     <div id="a-invites" class="card narrow" hidden>
       <h2>Invite someone</h2>
-      <p class="muted">They get an email with a sign-in link (any address works), then see only the demos you pick. They can also use the demo's own password.</p>
+      <p class="muted">They get an email with a sign-in link (any address works), then see only the demos you pick. They have to accept the Terms of Access when they sign in.</p>
       <form id="a-invite-form" autocomplete="off">
         <label for="a-invite-email" class="sr-only">Their email address</label>
         <input id="a-invite-email" type="email" placeholder="their@email.com" required autocomplete="off" />
@@ -139,10 +144,15 @@ const signIn = Boolean(firebaseConfig);
   .tick { display: flex; gap: 10px; align-items: center; font-weight: 600; }
   .tick input { width: 18px; height: 18px; accent-color: var(--accent); }
   .small-note { font-size: 0.88rem; margin: 10px 0 0; }
+  .share-out { display: block; width: 100%; margin-top: 8px; font: 0.8rem var(--mono); padding: 8px; border-radius: 8px; border: 1px solid var(--field-line); background: var(--bg); color: var(--text); }
+  #a-share-form { display: flex; gap: 10px; }
+  #a-share-form select { flex: 1; min-width: 0; padding: 8px; border-radius: 8px; background: var(--bg); color: var(--text); border: 1px solid var(--field-line); font: inherit; }
 </style>
 
 <script>
   import * as account from '../scripts/auth.js';
+  import { agreed, accepted } from '../scripts/terms';
+  import { forgetSession, openSession, shareLink, refusalText, GATE } from '../scripts/gate-client.js';
   import { openAllDemos, openOneDemo, forgetDemos } from '../scripts/demo-keys.js';
   import { unlock, lock } from '../scripts/private.js';
   import { adminSettings, setHidden, setHideHidden } from '../scripts/admin-view.js';
@@ -159,7 +169,7 @@ const signIn = Boolean(firebaseConfig);
 
   function screen(name: 'busy' | 'out' | 'ask-email' | 'in') {
     for (const s of ['busy', 'out', 'ask-email', 'in']) $(`a-${s}`).hidden = s !== name;
-    if (name !== 'in') $('a-invites').hidden = $('a-settings').hidden = true;
+    if (name !== 'in') $('a-invites').hidden = $('a-settings').hidden = $('a-shares').hidden = true;
     $(`a-${name}`).querySelector('h1')?.focus();
   }
 
@@ -195,6 +205,22 @@ const signIn = Boolean(firebaseConfig);
     $('a-invite-form').dataset.ready = '1';
     adminDemos = demos;
     listInvites();
+    if (GATE) {
+      $('a-shares').hidden = false;
+      $('a-share-demo').innerHTML = demos.map((d) => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('');
+      listShares();
+    }
+  }
+
+  async function listShares() {
+    try {
+      const all = await account.shareLinks();
+      $('a-share-list').innerHTML = all.length
+        ? all.map((l) => `<li><span>${esc(l.name || l.demo)} <span class="muted">· ${l.active ? 'on' : 'off'}${l.expires ? `, until ${esc(l.expires)}` : ''}</span></span><button class="button" type="button" data-share="${esc(l.id)}" data-on="${l.active ? '0' : '1'}">${l.active ? 'Turn off' : 'Turn on'}</button></li>`).join('')
+        : '<li class="muted">No links yet.</li>';
+    } catch {
+      $('a-share-list').innerHTML = '<li class="muted">Couldn’t load the links.</li>';
+    }
   }
 
   let adminDemos: Demo[] = [];
@@ -225,6 +251,14 @@ const signIn = Boolean(firebaseConfig);
   async function showSignedIn(u: any) {
     screen('in');
     $('a-who').textContent = u.email ? `as ${u.email}` : '';
+    // Came through a share link: the gate checks it now and adds the demo to this account.
+    if (GATE && shareLink()) {
+      try {
+        await openSession();
+      } catch (e) {
+        $('a-in-msg').textContent = refusalText(e);
+      }
+    }
     const key = await account.adminKey();
     if (key !== false) showSettings().catch(() => {});
     if (key) return showAdmin(key).catch(() => { $('a-in-msg').textContent = 'The saved admin key no longer opens the site. Save the current one below.'; $('a-save-key').hidden = false; });
@@ -278,8 +312,12 @@ const signIn = Boolean(firebaseConfig);
     }
   });
 
+  // Click-to-agree comes before any sign-in (src/scripts/terms.ts).
+  const termsOk = () => agreed($('a-terms'), 'account', $('a-out-msg'));
+
   $('a-google')?.addEventListener('click', async () => {
     $('a-out-msg').textContent = '';
+    if (!termsOk()) return;
     try {
       const u = await account.signInWithGoogle();
       await showSignedIn(u);
@@ -290,6 +328,7 @@ const signIn = Boolean(firebaseConfig);
 
   $('a-email-form')?.addEventListener('submit', async (e: Event) => {
     e.preventDefault();
+    if (!termsOk()) return;
     const email = $('a-email').value.trim();
     $('a-out-msg').textContent = 'Sending…';
     try {
@@ -307,19 +346,6 @@ const signIn = Boolean(firebaseConfig);
       await showSignedIn(await account.user());
     } catch {
       $('a-confirm-msg').textContent = 'That link didn’t work with this address. Links work once and expire, so ask for a new one if needed.';
-    }
-  });
-
-  $('a-key-form').addEventListener('submit', async (e: Event) => {
-    e.preventDefault();
-    $('a-out-msg').textContent = 'Checking…';
-    try {
-      await openWithKey($('a-key-pw').value);
-      $('a-key-pw').value = '';
-      if (next) return location.assign(next);
-      $('a-out-msg').innerHTML = `Open on this device. ${PRIVATE_LINKS}`;
-    } catch {
-      $('a-out-msg').textContent = "That key didn't open it.";
     }
   });
 
@@ -366,10 +392,35 @@ const signIn = Boolean(firebaseConfig);
     listInvites();
   });
 
+  $('a-share-form').addEventListener('submit', async (e: Event) => {
+    e.preventDefault();
+    const d = adminDemos.find((x) => x.id === $('a-share-demo').value);
+    if (!d) return;
+    $('a-share-new').textContent = 'Making the link…';
+    try {
+      const link = await account.makeShareLink(d);
+      $('a-share-new').innerHTML = `Copy this link now: it isn't shown again. <input class="share-out" readonly value="${esc(link)}" aria-label="Share link" />`;
+      $('a-share-new').querySelector('input')?.select();
+      listShares();
+    } catch {
+      $('a-share-new').textContent = 'Couldn’t make the link. Try again.';
+    }
+  });
+  $('a-share-list').addEventListener('click', async (e: Event) => {
+    const b = (e.target as HTMLElement).closest('button');
+    if (!b?.dataset.share) return;
+    try {
+      await account.setShareLinkActive(b.dataset.share, b.dataset.on === '1');
+      listShares();
+    } catch {
+      $('a-share-new').textContent = 'Couldn’t change that link. Try again.';
+    }
+  });
+
   $('a-signout').addEventListener('click', async () => {
     await account.signOut().catch(() => {});
-    await Promise.all([lock(), forgetDemos()]);
-    $('a-links').hidden = $('a-mine').hidden = $('a-save-key').hidden = true;
+    await Promise.all([lock(), forgetDemos(), forgetSession()]);
+    $('a-links').hidden = $('a-mine').hidden = $('a-save-key').hidden = $('a-shares').hidden = true;
     $('a-out-msg').textContent = 'Signed out, and this device is locked.';
     screen('out');
   });

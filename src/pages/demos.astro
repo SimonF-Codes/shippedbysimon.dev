@@ -23,17 +23,14 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
       </svg>
       <p class="eyebrow">Demos</p>
       <h1 id="lock-title" tabindex="-1">Demos are by invitation</h1>
-      <p class="muted">These are working versions of client and side projects. Enter the password you were given for your demo.</p>
-      <noscript><p class="error">Unlocking the demos needs JavaScript.</p></noscript>
+      <p class="muted" id="lock-lede">These are working versions of client and side projects. Sign in with the account your invite or share link is for.</p>
+      <noscript><p class="error">Opening the demos needs JavaScript.</p></noscript>
       <form id="unlock" autocomplete="off">
         <TermsAgree />
-        <label for="pw" class="sr-only">Password</label>
-        <input id="pw" type="password" placeholder="Password" required autocomplete="current-password" />
-        <button class="button primary" type="submit">Unlock</button>
+        <button class="button primary" type="submit">Sign in to open</button>
       </form>
       <p id="error" class="error" role="alert" hidden></p>
-      {gated && <p class="fine">Each unlock is recorded with the time, an approximate location and the browser. Passwords are never recorded.</p>}
-      <p class="muted signin">Invited by email? <a href="/account/">Sign in</a></p>
+      {gated && <p class="fine">Each sign-in and each opened demo is recorded with the account, the time, an approximate location and the browser.</p>}
     </div>
   </section>
 
@@ -107,18 +104,15 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
 <script>
   import { agreed, accepted, resetAgree } from '../scripts/terms';
 
-  import { unlockFromAccount, signOut, enabled } from '../scripts/auth.js';
+  import { unlockFromAccount, signOut, enabled, maybeSignedIn } from '../scripts/auth.js';
+  import { GATE, sealedUrl, sealedFetch, accessLog, forgetSession, takeShareLinkFromUrl, shareLink, refusalText } from '../scripts/gate-client.js';
   import { adminSettings, adminCards } from '../scripts/admin-view.js';
-  // Two ways in, both checked here in the browser (see scripts/encrypt-demos.mjs):
-  //   - the admin key opens the list of every demo, and any demo in it;
-  //   - a demo's own password opens that one demo and nothing else.
-  // Either way the browser keeps only non-extractable keys, in IndexedDB, until
-  // Lock is pressed or the next deploy (each deploy uses fresh salts and keys).
-  //
-  // With the gate on (PUBLIC_GATE_URL, gate/src/worker.js), the sealed files are
-  // fetched from the gate, which first checks a proof of the password (a hash: the
-  // password itself never leaves this page), limits wrong tries and logs each
-  // unlock. Its session token is kept beside the keys and cleared by Lock.
+  // The only way in is signing in (src/pages/account.astro, src/scripts/auth.js): the admin's
+  // Google account opens every demo, an invited address (or anyone who signed in through a share
+  // link) opens the demos shared with it. The keys come from the account (Firestore, under its
+  // rules); with the gate on (PUBLIC_GATE_URL), the sealed files come from the gate, which checks
+  // the sign-in itself and logs it (src/scripts/gate-client.js). The browser keeps only
+  // non-extractable keys, in IndexedDB, until Lock is pressed or the next deploy.
 
   type Sealed = { iv: string; data: string };
   type Gate = Sealed & { id: string; salt: string };
@@ -129,14 +123,10 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
   type Demo = Info & { app: string; assets: Record<string, Asset> };
   type Access = { kind: 'admin'; demos: AdminEntry[] } | { kind: 'visitor'; id: string; key: CryptoKey };
   type Saved = { kind: 'admin'; key: CryptoKey } | { kind: 'visitor'; id: string; key: CryptoKey };
-  type GateSession = { kind: 'gate'; token: string; scope: string; expires: number };
   type LogRow = Record<string, string | number | undefined>;
 
-  const GATE = (import.meta.env.PUBLIC_GATE_URL ?? '').replace(/\/$/, '');
-  const BASE = GATE ? `${GATE}/b/demos/` : '/_private/demos/';
-  const GATE_SLOT = '__gate';
-  let gateToken = '';
-  const get = (url: string) => fetch(url, { cache: 'no-cache', headers: gateToken ? { Authorization: `Bearer ${gateToken}` } : {} });
+  const BASE = sealedUrl('demos', '', '/_private/demos/');
+  const get = (url: string) => sealedFetch(url);
   const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
   const dec = new TextDecoder();
   const today = () => new Date().toISOString().slice(0, 10);
@@ -148,7 +138,6 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
   const error = document.getElementById('error')!;
   const modeLabel = document.getElementById('mode-label')!;
   const lockButton = document.getElementById('lock') as HTMLButtonElement;
-  const input = document.getElementById('pw') as HTMLInputElement;
   const form = document.getElementById('unlock') as HTMLFormElement;
   let manifest: Manifest | null = null;
   let access: Access | null = null;
@@ -181,51 +170,10 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
       };
     });
   }
-  const saveKey = (salt: string, v: Saved | GateSession) => idb('readwrite', (s) => s.put(v, salt)).catch(() => {});
+  const saveKey = (salt: string, v: Saved) => idb('readwrite', (s) => s.put(v, salt)).catch(() => {});
   const loadKey = (salt: string) => idb<Saved | undefined>('readonly', (s) => s.get(salt)).catch(() => undefined);
-  const loadGate = () => idb<GateSession | undefined>('readonly', (s) => s.get(GATE_SLOT)).catch(() => undefined);
 
-  // What the gate checks instead of the password: must match scripts/gate-deploy.mjs.
-  async function gateProof(password: string) {
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`shippedbysimon-gate-v1\n${password}`));
-    return btoa(String.fromCharCode(...new Uint8Array(digest)));
-  }
-
-  class GateRefused extends Error {
-    constructor(public reason: 'wrong' | 'limited' | 'down', public retryAfter = 0) { super(reason); }
-  }
-
-  async function gateUnlock(password: string) {
-    let res: Response;
-    try {
-      res = await fetch(`${GATE}/unlock`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ proof: await gateProof(password), target: decodeURIComponent(location.hash.replace(/^#\/?/, '')).slice(0, 40).replace(/[^a-z0-9-]/g, '') }),
-      });
-    } catch {
-      throw new GateRefused('down');
-    }
-    if (res.status === 429) throw new GateRefused('limited', Number(res.headers.get('Retry-After')) || 900);
-    if (res.status === 401) throw new GateRefused('wrong');
-    if (!res.ok) throw new GateRefused('down');
-    const g = (await res.json()) as { token: string; scope: string; expires: number };
-    gateToken = g.token;
-    manifest = null; // an admin and a visitor get different manifests
-    await saveKey(GATE_SLOT, { kind: 'gate', ...g });
-  }
   const forgetKeys = () => idb('readwrite', (s) => s.clear()).catch(() => {});
-
-  async function deriveKey(password: string, salt: string, m: Manifest) {
-    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
-    return crypto.subtle.deriveKey(
-      { name: 'PBKDF2', salt: fromB64(salt), iterations: m.iterations, hash: 'SHA-256' },
-      base,
-      { name: 'AES-GCM', length: 256 },
-      false,
-      ['decrypt'],
-    );
-  }
 
   const open = (key: CryptoKey, s: Sealed) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(s.iv) }, key, fromB64(s.data));
   const contentKey = (raw: Uint8Array) => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
@@ -234,29 +182,6 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
     if (!m.admin) throw new Error('no admin bundle');
     const list = JSON.parse(dec.decode(await open(key, m.admin))) as { demos: AdminEntry[] };
     return { kind: 'admin', demos: list.demos.filter(live) };
-  }
-
-  // Each demo has its own salt, so a password is tried against the admin
-  // bundle first, then demo by demo (the one named in the link first).
-  async function check(password: string, m: Manifest, status: (t: string) => void): Promise<{ access: Access; salt: string; saved: Saved }> {
-    if (m.admin) {
-      const adminKey = await deriveKey(password, m.admin.salt, m);
-      try {
-        return { access: await openAdmin(adminKey, m), salt: m.admin.salt, saved: { kind: 'admin', key: adminKey } };
-      } catch { /* not the admin key */ }
-    }
-    const wanted = decodeURIComponent(location.hash.replace(/^#\/?/, ''));
-    const gates = [...m.gates].sort((a, b) => Number(b.id === wanted) - Number(a.id === wanted));
-    for (const [i, g] of gates.entries()) {
-      if (gates.length > 1) status(`Checking… ${i + 1} of ${gates.length}`);
-      try {
-        const raw = new Uint8Array(await open(await deriveKey(password, g.salt, m), g));
-        const key = await contentKey(raw);
-        raw.fill(0);
-        return { access: { kind: 'visitor', id: g.id, key }, salt: g.salt, saved: { kind: 'visitor', id: g.id, key } };
-      } catch { /* not this demo's password */ }
-    }
-    throw new Error('no match');
   }
 
   async function loadDemo(id: string, key: CryptoKey): Promise<Demo> {
@@ -460,13 +385,15 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
   // The gate's log, newest first (admin only). Every value is escaped: browser
   // names and places come from visitors.
   async function logHtml() {
-    const res = await get(`${GATE}/log?limit=200`);
-    if (!res.ok) throw new Error('log');
-    const { rows, error: err } = (await res.json()) as { rows: LogRow[]; error?: string };
+    const { rows, error: err } = (await accessLog(200)) as { rows: LogRow[]; error?: string };
     const when = (r: LogRow) => new Date(String(r.at)).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-    const what = (r: LogRow) => (r.event === 'open' ? 'Opened' : r.result === 'ok' ? 'Unlocked' : r.result === 'limited' ? 'Blocked (too many tries)' : 'Wrong password');
+    const WHY: Record<string, string> = {
+      limited: 'Blocked (too many tries)', 'not-invited': 'Turned away (nothing shared)', 'bad-share-link': 'Turned away (bad share link)',
+      'no-terms': 'Turned away (terms not accepted)', unverified: 'Turned away (email not verified)', 'bad-sign-in': 'Turned away (sign-in not valid)', wrong: 'Wrong password',
+    };
+    const what = (r: LogRow) => (r.event === 'open' ? 'Opened' : r.result === 'ok' ? (r.event === 'signin' ? 'Signed in' : 'Unlocked') : WHY[String(r.result)] || String(r.result ?? ''));
     const cls = (r: LogRow) => (r.event === 'open' || r.result === 'ok' ? 'ok' : 'bad');
-    const who = (r: LogRow) => (r.scope === 'admin' ? 'Admin key' : r.scope ? `${r.scope} password` : '');
+    const who = (r: LogRow) => [r.email, r.scope === 'admin' ? 'admin' : String(r.via ?? '').startsWith('share:') ? 'share link' : ''].filter(Boolean).join(' · ');
     const place = (r: LogRow) => [r.city, r.region, r.country].filter(Boolean).join(', ');
     const browser = (r: LogRow) => {
       const ua = String(r.userAgent ?? '');
@@ -477,10 +404,10 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
     return (
       '<p><a href="#">← All demos</a></p><h1>Access log</h1>' +
       `<p class="muted">The latest ${rows.length} unlocks and opened demos.${err ? ' The log store isn’t set up yet, so rows only reach the gate’s own console.' : ''}</p>` +
-      '<div class="log-wrap"><table class="log"><thead><tr><th>When</th><th>What</th><th>Demo</th><th>With</th><th>Where</th><th>Browser</th><th>Visitor</th></tr></thead><tbody>' +
+      '<div class="log-wrap"><table class="log"><thead><tr><th>When</th><th>What</th><th>Demo</th><th>Who</th><th>Where</th><th>Browser</th><th>Visitor</th></tr></thead><tbody>' +
       rows
         .map((r) =>
-          `<tr><td>${esc(when(r))}</td><td class="${cls(r)}">${esc(what(r))}</td><td>${esc(String(r.target ?? ''))}</td><td>${esc(who(r))}</td>` +
+          `<tr><td>${esc(when(r))}</td><td class="${cls(r)}">${esc(what(r))}</td><td>${esc(String(r.target ?? r.demos ?? ''))}</td><td>${esc(who(r))}</td>` +
           `<td>${esc(place(r))}<div class="mono">${esc(String(r.network ?? ''))}</div></td><td title="${esc(String(r.userAgent ?? ''))}">${esc(browser(r))}</td>` +
           `<td class="mono">${esc(String(r.ipHash ?? '').slice(0, 6))}</td></tr>`)
         .join('') +
@@ -563,50 +490,33 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
     await render(moveFocus);
   }
 
+  // Opens from the account signed in on this device. Returns false if there's none.
+  async function openFromAccount() {
+    if (!maybeSignedIn()) return false;
+    const opened = await unlockFromAccount(decodeURIComponent(location.hash.replace(/^#\/?/, '')));
+    if (!opened) return false;
+    manifest = null;
+    return restore(await loadManifest());
+  }
+
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     error.hidden = true;
-    // Click-to-agree comes first: no password is tried until the terms are accepted.
+    // Click-to-agree comes first: nothing opens until the terms are accepted.
     if (!agreed(form, 'demos', error)) return;
     const button = form.querySelector('button')!;
-    const done = () => { button.disabled = false; button.textContent = 'Unlock'; };
     button.disabled = true;
-    button.textContent = 'Unlocking…';
-    if (GATE) {
-      try {
-        await gateUnlock(input.value);
-      } catch (e) {
-        const r = e instanceof GateRefused ? e : new GateRefused('down');
-        error.textContent =
-          r.reason === 'wrong' ? 'That password didn’t work.'
-          : r.reason === 'limited' ? `Too many wrong tries. Try again in ${Math.ceil(r.retryAfter / 60)} minutes.`
-          : 'The demos can’t be reached right now. Try again in a moment.';
-        error.hidden = false;
-        input.focus();
-        done();
-        return;
-      }
-    }
-    let m: Manifest;
+    button.textContent = 'Opening…';
     try {
-      m = await loadManifest();
-    } catch {
-      error.textContent = 'There are no demos to unlock here.';
+      if (await openFromAccount()) return;
+      // Not signed in here yet, or signed in with an account that has nothing shared: sign in.
+      location.assign('/account/?next=/demos/');
+    } catch (e) {
+      error.textContent = refusalText(e);
       error.hidden = false;
-      done();
-      return;
-    }
-    try {
-      const found = await check(input.value, m, (t) => { button.textContent = t; });
-      await saveKey(found.salt, found.saved);
-      input.value = '';
-      await show(found.access);
-    } catch {
-      error.textContent = 'That password didn’t work.';
-      error.hidden = false;
-      input.focus();
     } finally {
-      done();
+      button.disabled = false;
+      button.textContent = 'Sign in to open';
     }
   });
 
@@ -614,7 +524,7 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
     renderToken++;
     closeFull();
     await forgetKeys();
-    gateToken = '';
+    await forgetSession();
     manifest = null;
     if (enabled()) await signOut().catch(() => {}); // or the account would reopen it next visit
     freeUrls();
@@ -625,7 +535,6 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
     unlocked.hidden = true;
     locked.hidden = false;
     resetAgree(form);
-    input.focus();
   });
 
   window.addEventListener('hashchange', () => { if (access?.kind === 'admin') render(); });
@@ -633,7 +542,7 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
   // Stay unlocked across reloads until the next deploy; after one, a signed-in device
   // reopens from its account (src/scripts/auth.js) instead of asking again.
   async function restore(m: Manifest) {
-    const admin = await loadKey(m.admin.salt);
+    const admin = m.admin ? await loadKey(m.admin.salt) : undefined;
     if (admin?.kind === 'admin') { await show(await openAdmin(admin.key, m), false); return true; }
     for (const g of m.gates) {
       const saved = await loadKey(g.salt);
@@ -642,24 +551,20 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
     return false;
   }
   (async () => {
+    // A share link: held for this tab until sign-in, and out of the address bar.
+    if (takeShareLinkFromUrl() || shareLink()) {
+      document.getElementById('lock-lede')!.textContent = 'A demo was shared with you. Accept the terms, then sign in with Google or your email to open it.';
+    }
     try {
       // A saved unlock reopens by itself only if this browser accepted the current terms.
       if (!accepted()) return await forgetKeys();
-      if (GATE) {
-        const g = await loadGate();
-        if (!g || g.expires < Date.now() / 1000) return void (await forgetKeys());
-        gateToken = g.token;
+      if (shareLink()) return; // the sign-in through the link comes first
+      if (!GATE || maybeSignedIn()) {
+        const m = await loadManifest();
+        if (await restore(m)) return;
       }
-      const m = await loadManifest();
-      const admin = m.admin ? await loadKey(m.admin.salt) : undefined;
-      if (admin?.kind === 'admin') return await show(await openAdmin(admin.key, m), false);
-      for (const g of m.gates) {
-        const saved = await loadKey(g.salt);
-        if (saved?.kind === 'visitor' && saved.id === g.id) return await show({ kind: 'visitor', id: g.id, key: saved.key }, false);
-      }
-      if (await restore(m)) return;
       await forgetKeys(); // only keys from older deploys are left
-      if (await unlockFromAccount(decodeURIComponent(location.hash.replace(/^#\/?/, '')))) await restore(m);
+      await openFromAccount();
     } catch {
       forgetKeys();
     }

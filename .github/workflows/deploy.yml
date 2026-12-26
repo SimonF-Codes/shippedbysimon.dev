@@ -110,6 +110,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           GATE_SESSION_SECRET: ${{ secrets.GATE_SESSION_SECRET }}
+          GATE_ADMIN_EMAIL: ${{ secrets.GATE_ADMIN_EMAIL }}
           FIREBASE_LOG_SA: ${{ secrets.FIREBASE_LOG_SA }}
           PUBLIC_GATE_URL: ${{ vars.GATE_URL }}
           DEMOS_ADMIN_KEY: ${{ secrets.DEMOS_ADMIN_KEY }}
@@ -126,9 +127,9 @@ jobs:
         run: node scripts/add-museum.mjs .museum/viewer/dist dist/projects/design-museum && rm -rf .museum
       - name: Check the built site for private text
         run: node scripts/check-leaks.mjs "$RUNNER_TEMP/demo-markers.txt" dist
-      - name: Check no sealed demos are left on Pages once the gate holds them
+      - name: Check no sealed files are left on Pages once the gate holds them
         if: env.GATE_ON == 'yes' && github.ref == 'refs/heads/main'
-        run: test ! -e dist/_private/demos
+        run: test ! -e dist/_private && ! ls dist/projects/design-museum/*.sealed.json 2>/dev/null
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: dist

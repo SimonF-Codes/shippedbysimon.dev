@@ -63,7 +63,12 @@ if (!dryRun && !/^https:\/\/[a-z0-9.-]+$/.test(process.env.PUBLIC_GATE_URL ?? ''
 
 const session = process.env.GATE_SESSION_SECRET ?? '';
 if (session.length < 32) fail('GATE_SESSION_SECRET is missing or shorter than 32 characters.');
-const secrets = { GATE_VERIFIERS: JSON.stringify(verifiers), GATE_SESSION_SECRET: session };
+const adminEmail = (process.env.GATE_ADMIN_EMAIL ?? '').trim();
+if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(adminEmail)) fail('GATE_ADMIN_EMAIL is missing: the Google address that opens everything.');
+const secrets = { GATE_VERIFIERS: JSON.stringify(verifiers), GATE_SESSION_SECRET: session, GATE_ADMIN_EMAIL: adminEmail };
+// The Terms of Access version a session needs, from the same file the lock screens use.
+const termsVersion = /version:\s*['"]([^'"]+)['"]/.exec(await readFile(path.join(ROOT, 'src', 'data', 'terms.ts'), 'utf8').catch(() => ''))?.[1] ?? '';
+if (!termsVersion) fail('Could not read the terms version from src/data/terms.ts.');
 if (process.env.FIREBASE_LOG_SA) {
   try {
     const sa = JSON.parse(process.env.FIREBASE_LOG_SA);
@@ -79,6 +84,8 @@ if (process.env.FIREBASE_LOG_SA) {
 await rm(SEALED, { recursive: true, force: true });
 await mkdir(SEALED, { recursive: true });
 await cp(DEMOS, path.join(SEALED, 'demos'), { recursive: true });
+const PROJECTS = path.join(ROOT, 'public', '_private', 'projects');
+if (await readFile(path.join(PROJECTS, 'manifest.json')).then(() => true, () => false)) await cp(PROJECTS, path.join(SEALED, 'projects'), { recursive: true });
 if (museumDir) {
   await readFile(path.join(museumDir, 'museum.sealed.json')).catch(() => fail(`${museumDir} has no museum.sealed.json: build and seal the museum first.`));
   for (const f of MUSEUM_SEALED) await cp(path.join(museumDir, f), path.join(SEALED, 'museum', f), { recursive: true });
@@ -88,7 +95,7 @@ const secretsFile = path.join(process.env.RUNNER_TEMP || tmpdir(), `gate-secrets
 await writeFile(secretsFile, JSON.stringify(secrets), { mode: 0o600 });
 let run;
 try {
-  const args = ['--yes', WRANGLER, 'deploy', ...(dryRun ? ['--dry-run', '--outdir', path.join(tmpdir(), 'gate-dry')] : ['--secrets-file', secretsFile])];
+  const args = ['--yes', WRANGLER, 'deploy', '--var', `TERMS_VERSION:${termsVersion}`, ...(dryRun ? ['--dry-run', '--outdir', path.join(tmpdir(), 'gate-dry')] : ['--secrets-file', secretsFile])];
   console.log(dryRun ? 'Checking the gate builds (dry run, nothing deployed)…' : 'Deploying the gate…');
   run = spawnSync('npx', args, { cwd: GATE, stdio: 'inherit', env: process.env });
 } finally {

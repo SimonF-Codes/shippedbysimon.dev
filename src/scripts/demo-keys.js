@@ -2,7 +2,10 @@
 // non-extractable keys in the same IndexedDB store the /demos/ page reads, so it opens unlocked.
 // Keep this in step with the script in src/pages/demos.astro and scripts/encrypt-demos.mjs.
 
-const BASE = '/_private/demos/';
+import { sealedFetch, sealedUrl } from './gate-client.js';
+
+const LOCAL = '/_private/demos/';
+const file = (path) => sealedUrl('demos', path, LOCAL + path);
 const DB = 'demo-keys';
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -27,7 +30,7 @@ function idb(mode, fn) {
 let manifest = null;
 export async function demosManifest() {
   if (manifest) return manifest;
-  const res = await fetch(BASE + 'manifest.json', { cache: 'no-cache' });
+  const res = await sealedFetch(file('manifest.json'));
   if (!res.ok) throw new Error('missing');
   return (manifest = await res.json());
 }
@@ -80,4 +83,7 @@ export async function openOneDemo(id, password) {
   }
 }
 
-export const forgetDemos = () => idb('readwrite', (s) => s.clear()).catch(() => {});
+export const forgetDemos = () => {
+  manifest = null;
+  return idb('readwrite', (s) => s.clear()).catch(() => {});
+};

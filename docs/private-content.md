@@ -42,25 +42,29 @@ The demos follow the same path as the blog, with `scripts/encrypt-demos.mjs` and
 
 Demos are software, so their code is private too. On `/demos/` only, the decrypted demo runs inside a frame built from a `blob:` URL, its scripts turned into `blob:` scripts, with its images and files served as `blob:` URLs. The security policy for that one page adds `blob:` and the outside map services listed in `src/data/demoHosts.ts` (map library, map tiles, place search and fonts). Every other page keeps the strict policy, and the site's own code stays readable. Keep `demoHosts.ts` narrow: add a host only when a demo needs it, never `*`.
 
-## The gate (server-side check and access log)
+## The gate (sign-in check and access log)
 
-`gate/` is a Cloudflare Worker that takes the sealed files off GitHub Pages and serves them only after a password check. It's on once the `CLOUDFLARE_API_TOKEN` secret exists; without it the site works exactly as above.
+`gate/` is a Cloudflare Worker that takes the sealed files off GitHub Pages and hands them only to a signed-in account that's allowed them. It's on once the `CLOUDFLARE_API_TOKEN` secret exists; without it the sealed files stay on Pages and sign-in works through Firestore alone.
 
 ```
-deploy (main): encrypt demos → scripts/gate-deploy.mjs → gate/sealed/ + wrangler deploy
-               → public/_private/ deleted → astro build (PUBLIC_GATE_URL) → GitHub Pages
-browser:  /demos/ → POST gate/unlock { proof } → token → GET gate/b/demos/... → decrypt here
+deploy (main): encrypt demos + project list, build museum → scripts/gate-deploy.mjs
+               → gate/sealed/ + wrangler deploy → public/_private/ deleted → astro build → Pages
+browser:  /account/ (terms box, Google or emailed link) → Firebase ID token
+          → POST gate/session { idToken, terms, share? } → session token
+          → GET gate/b/<demos|projects|museum>/... → decrypt here with keys from Firestore
 ```
 
-- **Proof, not password:** the page sends `base64(SHA-256("shippedbysimon-gate-v1\n" + password))` (`scripts/gate-proof.mjs`). The gate keeps `SHA-256(proof)` per scope in `GATE_VERIFIERS`, made in CI from the Actions secrets. The password never leaves the browser, and the files stay encrypted on the gate too.
-- **Scopes:** `admin` (DEMOS_ADMIN_KEY: every demo, the museum, the log), one per demo (`demo-01`: only its own files, and a manifest with only its own gate), and `museum` if the museum ever gets its own password.
-- **Wrong tries:** 5 per visitor per 15 minutes, then 429 with Retry-After (counted in Firestore `gateLimits`).
-- **Sessions:** a signed token (GATE_SESSION_SECRET), 7 days, kept in IndexedDB beside the keys and cleared by Lock. A changed password ends the sessions it opened.
-- **The log:** every unlock (worked, wrong, blocked) and every opened demo or museum visit is a row in Firestore `accessLog`: time, what, which password scope, Cloudflare's city/region/country guess, network name, browser, and a salted hash of the IP address (the address itself only with `LOG_RAW_IP = "true"`). Never a password or proof. The admin sees it at /demos/ → Access log; it's also in the Firebase console. Without FIREBASE_LOG_SA, rows go to the Worker's own logs in the Cloudflare dashboard.
-- **The museum:** built with `VITE_GATE_URL`, it reads its sealed files from `gate/b/museum/` and checks every typed password with the gate (design-museum `viewer/src/gate.js`). In the deploy, build the museum before the gate step and run `node scripts/gate-deploy.mjs --museum .museum/viewer/dist`, so only its pages and code reach Pages.
-- **Address:** the gate runs at its `*.workers.dev` address (repository variable `GATE_URL`); requests carry the token in a header, so no DNS change is needed. Moving the domain's DNS to Cloudflare would only allow a nicer address such as gate.shippedbysimon.dev.
-- **Secrets:** CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, GATE_SESSION_SECRET (random, 32+ characters) and FIREBASE_LOG_SA (the service account JSON that may write Firestore), each in 1Password and Actions. CI sends the gate's secrets with each deploy (`wrangler deploy --secrets-file`, a temp file deleted right after).
-- **After it first goes live:** change DEMOS_ADMIN_KEY and each demo password once. Copies of the sealed files taken while they were on Pages still open with the old passwords.
+- **No password boxes:** /demos/, /projects/, the boards and the museum all send you to /account/. Google opens everything for GATE_ADMIN_EMAIL; anyone else sees only what `grants/{email}` lists. The keys that decrypt still come from Firestore under its rules (`secrets/admin`, `grants/{email}`), so the browser can't open anything the database doesn't give it, and with the gate on, it can't even download the sealed files.
+- **What the gate checks:** the Firebase ID token's signature (Google's published keys), project, issuer and expiry; a verified address; the Terms of Access version (`TERMS_VERSION`, from src/data/terms.ts, or 428). The admin must have signed in with Google itself, not an emailed link.
+- **Share links:** made on /account/ for one demo (`shareLinks/{id}` keeps a hash of the secret, never the secret). Anyone who opens `/demos/#share=<id>.<secret>` and signs in gets that demo added to their own grant, so they show under Invite someone and can be removed one by one. Turn a link off on /account/; it also stops on the demo's take-down date. The secret lives only in the link: it isn't in this repo, the built site, Firestore or the log.
+- **Sessions:** signed with GATE_SESSION_SECRET, 12 hours, kept in IndexedDB `site-gate` (read by the site and the museum) and cleared by Lock and Sign out. A removed invite stops working within 12 hours.
+- **Wrong tries:** 5 failed sign-ins per visitor per 15 minutes, then 429 (counted in Firestore `gateLimits`).
+- **The log:** every sign-in (allowed or turned away, and why), every opened demo and every museum visit is a row in Firestore `accessLog`: time, the account's email and sign-in method, which demos, the share link's id if one was used, the terms version and acceptance time, Cloudflare's city/region/country guess, network, browser, and a salted hash of the IP address (the address itself only with `LOG_RAW_IP = "true"`). The admin reads it at /demos/ → Access log, or in the Firebase console.
+- **The museum:** built with `VITE_GATE_URL`, it has no password box and reads its sealed files from `gate/b/museum/` with the site's session (design-museum `viewer/src/gate.js`). It's admin-only for now; sections (workshop, printer settings) can get their own grants later once the museum seals them separately.
+- **Address:** the gate runs at its `*.workers.dev` address (repository variable `GATE_URL`); the session travels in a header, so no DNS change is needed.
+- **Secrets:** CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, GATE_SESSION_SECRET (random, 32+ characters), GATE_ADMIN_EMAIL and FIREBASE_LOG_SA (a service account that may read and write Firestore), each in 1Password and Actions. CI sends the gate's secrets with each deploy (`wrangler deploy --secrets-file`, a temp file deleted right after).
+- **The old password route:** `/unlock` still exists in the Worker for emergencies but is off (410) unless `ALLOW_PASSWORD_UNLOCK = "true"`.
+- **After it first goes live:** change DEMOS_ADMIN_KEY and each demo password once (and the copies in Firestore). Copies of the sealed files taken while they were on Pages still open with the old keys.
 
 ## What protects what
 
@@ -69,11 +73,11 @@ browser:  /demos/ → POST gate/unlock { proof } → token → GET gate/b/demos/
 | Someone reading the public repo or its history | Yes: there's no plain text and no password in it |
 | Someone viewing the page source or the built files | Yes: ciphertext only |
 | Search engines | Gated pages are `noindex` and left out of the sitemap |
-| Someone guessing the password offline | Without the gate, only as strong as the password: the ciphertext is public and can be attacked forever. With the gate, the sealed files aren't public: guesses go through the gate, 5 per 15 minutes, each one logged |
+| Someone guessing the key offline | Without the gate, only as strong as the key: the ciphertext is public and can be attacked forever. With the gate, the sealed files are only handed to signed-in, allowed accounts; copies taken before the switch still open with the old keys until they're changed |
 | A viewer passing on the password or the decrypted content | **No.** Anyone with the password sees everything behind it |
 | Revoking one viewer's access | **No.** Only rotating the password works, and old ciphertext in git history still opens with the old password |
-| Knowing who viewed it | With the gate: each unlock and each opened demo, with time, rough place and browser (not a name). Without it, no |
-| Proving a viewer agreed to the terms | **Partly.** Every unlock needs the click-to-agree box, but the only record is in the visitor's browser; the gate doesn't record acceptance yet |
+| Knowing who viewed it | With the gate: each sign-in and each opened demo or museum visit, with the account's email, time, rough place and browser. Without it, no |
+| Proving a viewer agreed to the terms | With the gate: each sign-in records the account, the terms version and when it was accepted. Without it, only the visitor's browser keeps that |
 
 Per-viewer access and revocation still need one password per viewer. The gate adds the audit log and rate limits; see above.
 
