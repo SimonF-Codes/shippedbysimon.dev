@@ -4,6 +4,17 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    # For a check run before a release: build against a branch of the drafts or museum repo
+    # instead of its default branch. Pushes and the daily run always use the default branches.
+    inputs:
+      drafts_ref:
+        description: Drafts repo branch (empty for its default branch)
+        required: false
+        default: ''
+      museum_ref:
+        description: Museum repo branch (empty for its default branch)
+        required: false
+        default: ''
   # Daily at 11:00 UTC: rebuilds only on a day a demo is due to come down
   # (see the check job), so expired demos leave the site on their date.
   schedule:
@@ -56,6 +67,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: SimonF-Codes/shippedbysimon-blog-drafts
+          ref: ${{ inputs.drafts_ref || '' }}
           ssh-key: ${{ secrets.DRAFTS_DEPLOY_KEY }}
           path: blog-drafts
           persist-credentials: false
@@ -85,6 +97,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: SimonF-Codes/design-museum
+          ref: ${{ inputs.museum_ref || '' }}
           ssh-key: ${{ secrets.MUSEUM_DEPLOY_KEY }}
           path: .museum
           persist-credentials: false
