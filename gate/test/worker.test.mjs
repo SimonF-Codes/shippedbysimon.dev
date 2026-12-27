@@ -216,7 +216,8 @@ test('only the admin can read the log, newest first', async () => {
   assert.equal((await call('/log')).status, 401);
   const { rows } = await (await call('/log?limit=10', { token: admin })).json();
   assert.equal(rows.length, 3);
-  assert.equal(rows[2].result, 'wrong');
+  assert.ok(rows.some((r) => r.result === 'wrong'));
+  for (let i = 1; i < rows.length; i++) assert.ok(rows[i - 1].at >= rows[i].at, 'newest first'); // rows can share a millisecond
 });
 
 test('without Firestore it still works and logs to the Worker console', async () => {
