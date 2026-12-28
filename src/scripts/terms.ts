@@ -8,6 +8,7 @@
 // (gate/src/worker.js) so the server-side log records the version accepted too.
 // A saved unlock only reopens by itself if the current terms version was accepted.
 import { terms } from '../data/terms';
+import { view } from './client-view.js';
 
 export const TERMS_VERSION = terms.version;
 const STORE = 'site-terms';
@@ -23,14 +24,22 @@ function readAll(): Acceptance[] {
   }
 }
 
-/** The latest acceptance of the current terms version in this browser, or null. */
+const own = (): Acceptance | null => readAll().filter((a) => a.v === TERMS_VERSION).pop() ?? null;
+
+/**
+ * The latest acceptance of the current terms version in this browser, or null. In a client view
+ * (client-view.js): someone signed in has accepted them to get there, anyone else hasn't yet.
+ */
 export function accepted(): Acceptance | null {
-  return readAll().filter((a) => a.v === TERMS_VERSION).pop() ?? null;
+  const v = view();
+  if (v) return v.signedIn ? { v: TERMS_VERSION, at: new Date().toISOString(), page: 'client-view' } : null;
+  return own();
 }
 
 /** Note that the visitor accepted the current terms on this page. Keeps the last 20. */
 export function recordAcceptance(page: string): Acceptance {
   const entry: Acceptance = { v: TERMS_VERSION, at: new Date().toISOString(), page: page.slice(0, 40) };
+  if (view()) return entry; // the admin trying the box as someone else isn't an acceptance
   try {
     localStorage.setItem(STORE, JSON.stringify([...readAll(), entry].slice(-20)));
   } catch { /* private mode: the agreement still stands, only the note is lost */ }
@@ -39,7 +48,7 @@ export function recordAcceptance(page: string): Acceptance {
 
 /** What an unlock sends to the gate: the terms version accepted and when. */
 export function forGate(): { v: string; at: string } | null {
-  const a = accepted();
+  const a = own();
   return a ? { v: a.v, at: a.at } : null;
 }
 

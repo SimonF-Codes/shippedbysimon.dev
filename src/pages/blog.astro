@@ -79,6 +79,7 @@ if (!encrypted && import.meta.env.PROD && process.env.CI) {
 
 <script>
   import { agreed, accepted, resetAgree } from '../scripts/terms';
+  import { view as clientView } from '../scripts/client-view.js';
 
   type Encrypted = { iterations: number; salt: string; iv: string; data: string };
   type Post = { slug: string; title: string; date: string; summary: string; html: string };
@@ -112,9 +113,10 @@ if (!encrypted && import.meta.env.PROD && process.env.CI) {
       };
     });
   }
-  const saveKey = (k: CryptoKey) => idb('readwrite', (s) => s.put(k, keyId)).catch(() => {});
-  const loadKey = () => idb<CryptoKey | undefined>('readonly', (s) => s.get(keyId)).catch(() => undefined);
-  const forgetKeys = () => idb('readwrite', (s) => s.clear()).catch(() => {});
+  // A client view doesn't use or touch the key kept on the admin's device.
+  const saveKey = async (k: CryptoKey) => clientView() ? undefined : idb('readwrite', (s) => s.put(k, keyId)).catch(() => {});
+  const loadKey = async () => clientView() ? undefined : idb<CryptoKey | undefined>('readonly', (s) => s.get(keyId)).catch(() => undefined);
+  const forgetKeys = async () => clientView() ? undefined : idb('readwrite', (s) => s.clear()).catch(() => {});
 
   async function deriveKey(password: string) {
     const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);

@@ -33,7 +33,10 @@ const current = (href: string) => path === href || (href === '/demos/' && path.s
 
 <script>
   // A device that has signed in shows "Account" instead of "Sign in" (same hint auth.js keeps).
-  if (localStorage.getItem('account-signed-in') === '1') {
+  // In a client view it says what that person would see.
+  import { view } from '../scripts/client-view.js';
+  const viewed = view();
+  if (viewed ? viewed.signedIn : localStorage.getItem('account-signed-in') === '1') {
     const a = document.querySelector('header a[data-account]');
     if (a) a.textContent = 'Account';
   }

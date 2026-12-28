@@ -1,0 +1,62 @@
+---
+// Copyright (c) 2026 Simon Fridlyand. All rights reserved. Proprietary; see LICENSE.
+// SPDX-License-Identifier: LicenseRef-Proprietary
+//
+// On every page while the admin views the site as someone else (src/scripts/client-view.js): whose
+// view it is, and the way back. It also stops anything marked data-changes (sign in, sign out,
+// lock, ...), because a client view only looks. Hidden, and does nothing, for everyone else.
+---
+
+<div id="client-view" role="region" aria-label="Client view" hidden>
+  <div class="wrap">
+    <p><b>Client view</b> <span id="client-view-who"></span><span class="note" id="client-view-note" role="status" aria-live="polite">Read-only, in this tab only.</span></p>
+    <span class="acts">
+      <button class="button" type="button" id="client-view-switch">Change</button>
+      <button class="button primary" type="button" id="client-view-end">Back to my view</button>
+    </span>
+  </div>
+</div>
+
+<script>
+  import { view, demoKeysDb } from '../scripts/client-view.js';
+
+  const v = view();
+  if (v) {
+    const bar = document.getElementById('client-view')!;
+    const note = document.getElementById('client-view-note')!;
+    document.getElementById('client-view-who')!.textContent = `You’re seeing the site as ${v.label}. `;
+    bar.hidden = false;
+    document.documentElement.classList.add('viewing-as');
+
+    const leave = async (to: string) => {
+      const [{ endView }, { forgetDemos }] = await Promise.all([import('../scripts/gate-client.js'), import('../scripts/demo-keys.js')]);
+      if (demoKeysDb() !== 'demo-keys') await forgetDemos(); // the view's keys, never the admin's
+      endView();
+      location.assign(to);
+    };
+    document.getElementById('client-view-end')!.addEventListener('click', () => leave('/account/'));
+    document.getElementById('client-view-switch')!.addEventListener('click', () => leave('/account/?view'));
+
+    const stop = (e: Event) => {
+      if (!(e.target as Element).closest?.(e.type === 'submit' ? 'form[data-changes]' : 'button[data-changes]')) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      note.textContent = 'That button is off here: a client view is read-only.';
+    };
+    for (const type of ['click', 'submit']) document.addEventListener(type, stop, true);
+  }
+  // A page the browser kept for Back may be from before the view started or after it ended.
+  addEventListener('pageshow', (e) => {
+    if (e.persisted && view()?.as !== v?.as) location.reload();
+  });
+</script>
+
+<style>
+  #client-view { position: sticky; top: 0; z-index: 900; background: #2a1d4d; border-bottom: 2px solid var(--accent-2); }
+  .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding-top: 8px; padding-bottom: 8px; }
+  p { margin: 0; flex: 1 1 280px; font-size: 0.92rem; line-height: 1.45; text-shadow: none; overflow-wrap: anywhere; }
+  b { color: var(--accent); margin-right: 6px; }
+  .note { color: #cfc4ea; }
+  .acts { display: flex; gap: 8px; flex: none; }
+  .button { padding: 8px 12px; font-size: 0.85rem; }
+</style>

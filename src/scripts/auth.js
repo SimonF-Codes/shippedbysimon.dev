@@ -7,8 +7,12 @@
 //                                                      and the admin; only the admin writes it
 // So nothing here decides who is the admin: an account that can read secrets/admin is the admin.
 // Demo passwords keep working without any of this.
+//
+// While the admin has a client view on (client-view.js), user(), maybeSignedIn(), adminKey(),
+// readSettings() and myDemos() answer as the person being viewed, and whatever writes throws.
 
 import { firebaseConfig } from '../data/firebase';
+import { view, clearView, notWhileViewing } from './client-view.js';
 
 let ready = null;
 async function init() {
@@ -31,14 +35,23 @@ export const enabled = () => Boolean(firebaseConfig);
 // A hint (no secret) that this device has signed in, so other pages only load Firebase for
 // people who use it; everyone else never downloads it.
 const HINT = 'account-signed-in';
-export const maybeSignedIn = () => enabled() && localStorage.getItem(HINT) === '1';
+export const signedInHere = () => enabled() && localStorage.getItem(HINT) === '1';
+export const maybeSignedIn = () => (view() ? view().signedIn : signedInHere());
 
 export async function user() {
+  const v = view();
+  if (v) return v.signedIn ? { email: v.email, emailVerified: true } : null;
+  return ownUser();
+}
+
+// The account really signed in on this device, client view or not.
+export async function ownUser() {
   const s = await init();
   return s?.auth.currentUser ?? null;
 }
 
 export async function signInWithGoogle() {
+  notWhileViewing();
   const { a, auth } = await init();
   const provider = new a.GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
@@ -50,6 +63,7 @@ const EMAIL_KEY = 'signin-email';
 const linkSettings = () => ({ url: `${location.origin}/account/`, handleCodeInApp: true });
 
 export async function emailMeALink(email) {
+  notWhileViewing();
   const { a, auth } = await init();
   await a.sendSignInLinkToEmail(auth, email, linkSettings());
   localStorage.setItem(EMAIL_KEY, email);
@@ -57,6 +71,7 @@ export async function emailMeALink(email) {
 
 // On /account/ after following an emailed link. Returns 'signed-in', 'need-email' or null.
 export async function finishEmailLink(email) {
+  if (view()) return null;
   const s = await init();
   if (!s || !s.a.isSignInWithEmailLink(s.auth, location.href)) return null;
   const address = email || localStorage.getItem(EMAIL_KEY);
@@ -68,6 +83,7 @@ export async function finishEmailLink(email) {
 }
 
 export async function signOut() {
+  notWhileViewing();
   const s = await init();
   if (s?.auth.currentUser) await s.a.signOut(s.auth);
 }
@@ -76,6 +92,10 @@ const denied = (e) => e?.code === 'permission-denied';
 
 // The admin key, null if it isn't saved yet, or false if this account isn't the admin.
 export async function adminKey() {
+  return view() ? false : ownAdminKey();
+}
+
+async function ownAdminKey() {
   const { f, db } = await init();
   try {
     const snap = await f.getDoc(f.doc(db, 'secrets', 'admin'));
@@ -87,6 +107,7 @@ export async function adminKey() {
 }
 
 export async function saveAdminKey(key) {
+  notWhileViewing();
   const { f, db } = await init();
   await f.setDoc(f.doc(db, 'secrets', 'admin'), { key, saved: f.serverTimestamp() });
 }
@@ -94,6 +115,7 @@ export async function saveAdminKey(key) {
 // The admin's display settings (src/scripts/admin-view.js): the object, null if none saved yet,
 // or false if this account isn't the admin.
 export async function readSettings() {
+  if (view()) return false;
   const { f, db } = await init();
   try {
     const snap = await f.getDoc(f.doc(db, 'settings', 'admin'));
@@ -105,6 +127,7 @@ export async function readSettings() {
 }
 
 export async function writeSettings(settings) {
+  notWhileViewing();
   const { f, db } = await init();
   await f.setDoc(f.doc(db, 'settings', 'admin'), { hideHidden: settings.hideHidden, hidden: settings.hidden, updated: f.serverTimestamp() });
 }
@@ -113,16 +136,42 @@ const addressId = (email) => String(email).trim().toLowerCase();
 
 // What's been shared with the signed-in address: [{ id, name, password }].
 export async function myDemos() {
+  if (view()) return viewedDemos(view());
   const { f, db, auth } = await init();
   const email = auth.currentUser?.email;
   if (!email || !auth.currentUser.emailVerified) return [];
   try {
     const snap = await f.getDoc(f.doc(db, 'grants', addressId(email)));
-    const demos = snap.exists() ? snap.data().demos || {} : {};
-    return Object.entries(demos).map(([id, d]) => ({ id, name: d.name || id, password: d.password }));
+    return demosIn(snap);
   } catch (e) {
     if (denied(e)) return [];
     throw e;
+  }
+}
+const demosIn = (snap) => Object.entries((snap.exists() && snap.data().demos) || {}).map(([id, d]) => ({ id, name: d.name || id, password: d.password }));
+
+// Client view: what's shared with the person being viewed, read with the admin's own sign-in from
+// the same place they'd read it. So a password that's gone stale in their grant fails here too.
+async function viewedDemos(v) {
+  const { f, db, auth } = await init();
+  try {
+    if (!auth.currentUser) throw { code: 'permission-denied' };
+    const [, kind, id] = /^(share|demo):(.+)$/.exec(v.as) || [];
+    if (kind === 'share') {
+      const link = (await f.getDoc(f.doc(db, 'shareLinks', id))).data();
+      return link ? [{ id: link.demo, name: link.name || link.demo, password: link.password }] : [];
+    }
+    if (kind === 'demo') {
+      const [key, { listAllDemos }] = [await ownAdminKey(), await import('./demo-keys.js')];
+      return key ? (await listAllDemos(key)).filter((d) => d.id === id) : [];
+    }
+    return v.as.includes('@') ? demosIn(await f.getDoc(f.doc(db, 'grants', v.as))) : [];
+  } catch (e) {
+    if (!denied(e)) throw e;
+    // The admin signed out in another tab, so there's no one left to do the viewing.
+    clearView();
+    location.assign('/account/');
+    return [];
   }
 }
 
@@ -135,6 +184,7 @@ export async function invites() {
 
 // Shares the chosen demos with an address (adding to what it has) and emails it a sign-in link.
 export async function invite(email, demos) {
+  notWhileViewing();
   const s = await init();
   const id = addressId(email);
   const ref = s.f.doc(s.db, 'grants', id);
@@ -146,6 +196,7 @@ export async function invite(email, demos) {
 }
 
 export async function removeInvite(email) {
+  notWhileViewing();
   const { f, db } = await init();
   await f.deleteDoc(f.doc(db, 'grants', addressId(email)));
 }
@@ -192,6 +243,7 @@ export async function shareLinks() {
 
 // Returns the link to send. `demo` is { id, name, password, expires } from openAllDemos().
 export async function makeShareLink(demo) {
+  notWhileViewing();
   const { f, db } = await init();
   const id = hexOf(crypto.getRandomValues(new Uint8Array(6)));
   const secret = b64url(crypto.getRandomValues(new Uint8Array(24)));
@@ -209,6 +261,7 @@ export async function makeShareLink(demo) {
 }
 
 export async function setShareLinkActive(id, active) {
+  notWhileViewing();
   const { f, db } = await init();
   await f.updateDoc(f.doc(db, 'shareLinks', id), { active, updated: f.serverTimestamp() });
 }

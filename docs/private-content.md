@@ -52,6 +52,7 @@ deploy (main): encrypt demos + project list, build museum → scripts/gate-deplo
 browser:  /account/ (terms box, Google or emailed link) → Firebase ID token
           → POST gate/session { idToken, terms, share? } → session token
           → GET gate/b/<demos|projects|museum>/... → decrypt here with keys from Firestore
+          → POST gate/view { as } (admin only) → a read-only session with someone else's access
 ```
 
 - **No password boxes:** /demos/, /projects/, the boards and the museum all send you to /account/. Google opens everything for GATE_ADMIN_EMAIL; anyone else sees only what `grants/{email}` lists. The keys that decrypt still come from Firestore under its rules (`secrets/admin`, `grants/{email}`), so the browser can't open anything the database doesn't give it, and with the gate on, it can't even download the sealed files.
@@ -65,6 +66,17 @@ browser:  /account/ (terms box, Google or emailed link) → Firebase ID token
 - **Secrets:** CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, GATE_SESSION_SECRET (random, 32+ characters), GATE_ADMIN_EMAIL and FIREBASE_LOG_SA (a service account that may read and write Firestore), each in 1Password and Actions. CI sends the gate's secrets with each deploy (`wrangler deploy --secrets-file`, a temp file deleted right after).
 - **The old password route:** `/unlock` still exists in the Worker for emergencies but is off (410) unless `ALLOW_PASSWORD_UNLOCK = "true"`.
 - **After it first goes live:** change DEMOS_ADMIN_KEY and each demo password once (and the copies in Firestore). Copies of the sealed files taken while they were on Pages still open with the old keys.
+
+## Client view (the admin sees the site as someone else)
+
+On /account/, the admin picks a kind of visitor (not signed in, signed in with nothing shared, just opened a share link, signed in through a share link) or a person with access, and the tab shows the real pages as they would see them. A bar on every page says whose view it is and leads back.
+
+- **No one else's sign-in is used.** The browser sends the admin's own gate session to `POST gate/view { as }`. The gate checks it's the admin's (`GATE_ADMIN_EMAIL`), reads that person's `grants/{email}` or the share link fresh, and returns a one-hour session that opens only their demos. That session can't open the museum, the project list or the log, and can't start another view.
+- **The same keys they'd have:** demos are decrypted with the password in that person's grant (or in the share link), read under the admin's Firestore rules, so one that has gone stale fails in the view too. No database rule is needed for it.
+- **Read-only:** the gate has nothing to write to with a view session. In the pages, whatever writes throws while a view is on (`notWhileViewing()` in src/scripts/client-view.js), and buttons marked `data-changes` are switched off with a note. Put both on any new button that changes something.
+- **This tab only** (`sessionStorage`), and the admin's own keys, session, sign-in and terms record are left alone. The museum looks for the same entry and shows its sign-in screen in a view tab (design-museum `viewer/src/client-view.js`).
+- **The log:** a view's rows carry the admin's email and `viewingAs`, never the person's email as the visitor: one `view-as` row when it starts (and each hour it's renewed), and an `open` row per demo opened.
+- **A new private page** has to ask `view()` before it uses anything kept on the device.
 
 ## What protects what
 

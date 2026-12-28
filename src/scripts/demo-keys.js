@@ -2,18 +2,18 @@
 // non-extractable keys in the same IndexedDB store the /demos/ page reads, so it opens unlocked.
 // Keep this in step with the script in src/pages/demos.astro and scripts/encrypt-demos.mjs.
 
-import { sealedFetch, sealedUrl } from './gate-client.js';
+import { ownFetch, sealedFetch, sealedUrl } from './gate-client.js';
+import { demoKeysDb } from './client-view.js';
 
 const LOCAL = '/_private/demos/';
 const file = (path) => sealedUrl('demos', path, LOCAL + path);
-const DB = 'demo-keys';
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 function idb(mode, fn) {
   return new Promise((resolve, reject) => {
-    const open = indexedDB.open(DB, 2);
+    const open = indexedDB.open(demoKeysDb(), 2);
     open.onupgradeneeded = () => {
       if (open.result.objectStoreNames.contains('keys')) open.result.deleteObjectStore('keys');
       open.result.createObjectStore('keys');
@@ -46,8 +46,19 @@ const open = (key, s) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(s.
 export async function openAllDemos(adminKey) {
   const m = await demosManifest();
   const key = await derive(adminKey, m.admin.salt, m.iterations);
-  const list = JSON.parse(dec.decode(await open(key, m.admin)));
+  const list = await adminList(m, key);
   await idb('readwrite', (s) => s.put({ kind: 'admin', key }, m.admin.salt));
+  return list;
+}
+
+// The same list for a client view (auth.js), read with the admin's own session and keeping nothing.
+export async function listAllDemos(adminKey) {
+  const m = await (await ownFetch(file('manifest.json'))).json();
+  return adminList(m, await derive(adminKey, m.admin.salt, m.iterations));
+}
+
+async function adminList(m, key) {
+  const list = JSON.parse(dec.decode(await open(key, m.admin)));
   const today = new Date().toISOString().slice(0, 10);
   return list.demos
     .filter((d) => !d.expires || d.expires > today)

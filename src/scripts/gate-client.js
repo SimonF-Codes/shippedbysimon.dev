@@ -15,15 +15,16 @@
 
 import { idbKV } from './store/vault.js';
 import { forGate } from './terms';
+import { view, setView, clearView, describe } from './client-view.js';
 
 export const GATE = String(import.meta.env.PUBLIC_GATE_URL || '').replace(/\/$/, '');
 const store = () => (typeof indexedDB === 'undefined' ? null : idbKV('site-gate'));
-let session = null; // { token, scope, demos, email, expires }
+let session = null; // { token, scope, demos, email, expires }, always this account's own
 
 export class GateRefused extends Error {
   constructor(reason, retryAfter = 0) {
     super(reason);
-    this.reason = reason; // 'signed-out' | 'not-invited' | 'bad-share-link' | 'terms' | 'limited' | 'down'
+    this.reason = reason; // 'signed-out' | 'not-invited' | 'bad-share-link' | 'terms' | 'limited' | 'down', or for a client view 'not-admin' | 'self'
     this.retryAfter = retryAfter;
   }
 }
@@ -40,9 +41,14 @@ async function current() {
 // Asks the gate for a session for the account signed in on this device. Throws GateRefused.
 export async function openSession() {
   if (!GATE) return null;
+  if (view()) return viewSession();
+  return openOwnSession();
+}
+
+async function openOwnSession() {
   const auth = await import('./auth.js');
-  if (!auth.maybeSignedIn()) throw new GateRefused('signed-out'); // never loads Firebase for visitors
-  const u = await auth.user().catch(() => null);
+  if (!auth.signedInHere()) throw new GateRefused('signed-out'); // never loads Firebase for visitors
+  const u = await auth.ownUser().catch(() => null);
   if (!u) throw new GateRefused('signed-out');
   const terms = forGate();
   if (!terms) throw new GateRefused('terms');
@@ -78,6 +84,8 @@ export function holdShareLink(code) {
   } catch {}
 }
 export function shareLink() {
+  const v = view();
+  if (v) return v.landing ? 'client-view' : ''; // as if one had just been opened
   try {
     return sessionStorage.getItem(SHARE) || '';
   } catch {
@@ -87,28 +95,74 @@ export function shareLink() {
 export function takeShareLinkFromUrl() {
   const m = /(?:^#|&)share=([a-z0-9]{8,32}\.[A-Za-z0-9_-]{20,64})/.exec(location.hash);
   if (!m) return '';
-  holdShareLink(m[1]);
+  if (!view()) holdShareLink(m[1]);
   history.replaceState(null, '', location.pathname); // keep it out of the address bar and history
   return m[1];
 }
 
+const ownSession = async () => (await current()) || (await openOwnSession());
+
 export async function gateSession() {
-  return (await current()) || (await openSession());
+  return view() ? viewSession() : ownSession();
 }
 
 // fetch() for a sealed file: from the gate with the session (asking for one, or a fresh one
 // once, when needed), or from this site without the gate.
 export async function sealedFetch(url) {
   if (!GATE || !url.startsWith(GATE)) return fetch(url, { cache: 'no-cache' });
-  let s = await gateSession();
-  let res = await fetch(url, { cache: 'no-cache', headers: { Authorization: `Bearer ${s.token}` } });
-  if (res.status === 401) {
-    session = null;
-    await store()?.del('session').catch(() => {});
-    s = await openSession();
-    res = await fetch(url, { cache: 'no-cache', headers: { Authorization: `Bearer ${s.token}` } });
+  const v = view();
+  if (!v) return ownFetch(url);
+  const get = (s) => fetch(url, { cache: 'no-cache', headers: { Authorization: `Bearer ${s.token}` } });
+  const res = await get(await viewSession());
+  return res.status === 401 ? get(await startView(v.as, v)) : res;
+}
+
+// The same with this account's own session, also while a client view is on.
+export async function ownFetch(url, init = {}) {
+  const get = (s) => fetch(url, { cache: 'no-cache', ...init, headers: { ...init.headers, Authorization: `Bearer ${s.token}` } });
+  const res = await get(await ownSession());
+  if (res.status !== 401) return res;
+  session = null;
+  await store()?.del('session').catch(() => {});
+  return get(await openOwnSession());
+}
+
+// ---------- client view (admin only; the gate enforces it) ----------
+
+// Starts viewing the site as someone else in this tab, or renews the view that's on. `as` is an
+// email address or one of the kinds the gate knows (gate/src/worker.js). Throws GateRefused.
+let starting = null;
+export function startView(as, names = describe(as)) {
+  return (starting ??= askForView(as, names).finally(() => (starting = null)));
+}
+
+async function askForView(as, names) {
+  let res;
+  try {
+    res = await ownFetch(`${GATE}/view`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ as }) });
+  } catch (e) {
+    throw e instanceof GateRefused ? e : new GateRefused('down');
   }
-  return res;
+  if (!res.ok) {
+    const { error } = await res.json().catch(() => ({}));
+    throw new GateRefused({ 401: 'signed-out', 403: 'not-admin' }[res.status] || (['self', 'bad-share-link'].includes(error) ? error : 'down'));
+  }
+  const { token, scope, demos, as: who, expires } = await res.json();
+  const { label, email, signedIn, landing } = names;
+  const v = { as: who, label, email, signedIn, landing, token, scope, demos, expires };
+  setView(v);
+  return v;
+}
+
+export const endView = () => clearView();
+
+// The view's session, or the refusal that person would get.
+async function viewSession() {
+  let v = view();
+  if (v.expires < Date.now() / 1000 + 30) v = await startView(v.as, v);
+  if (!v.signedIn) throw new GateRefused('signed-out');
+  if (v.scope === 'none') throw new GateRefused('not-invited');
+  return v;
 }
 
 // The admin's view of the gate's log, newest first.
@@ -119,6 +173,7 @@ export async function accessLog(limit = 200) {
 }
 
 export async function forgetSession() {
+  if (view()) return; // the admin's own session stays
   session = null;
   await store()?.del('session').catch(() => {});
 }
@@ -129,6 +184,8 @@ export function refusalText(e) {
   if (r === 'signed-out') return 'Sign in to open this.';
   if (r === 'bad-share-link') return 'This share link isn’t working any more. Ask the person who sent it for a new one.';
   if (r === 'not-invited') return 'Nothing here is shared with this account. If you were invited, sign in with the address the invite went to.';
+  if (r === 'not-admin') return 'Only the admin can view the site as someone else.';
+  if (r === 'self') return 'That’s your own address. Pick someone else.';
   if (r === 'terms') return 'Tick the box to accept the Terms of Access first.';
   if (r === 'limited') return `Too many tries. Try again in ${Math.ceil(e.retryAfter / 60)} minutes.`;
   return 'This can’t be reached right now. Try again in a moment.';

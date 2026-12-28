@@ -15,6 +15,7 @@
 //   POST /session         { idToken, terms, share? }  ->  { token, scope, demos, email, expires }
 //   GET  /b/<bundle>/...  sealed files, with  Authorization: Bearer <token>
 //   GET  /log?limit=100   the access log (admin token only)
+//   POST /view            { as }  ->  a read-only session that opens what someone else can (admin only)
 //   POST /unlock          { proof, target }   only with ALLOW_PASSWORD_UNLOCK = "true"
 //
 // Sign-in, not passwords: the browser signs in with Firebase (Google for the admin, an emailed
@@ -23,6 +24,11 @@
 // (everything); anyone else gets the demos listed for their verified address in the Firestore
 // document grants/{email}. The decryption keys still come from Firestore in the browser
 // (src/scripts/auth.js), under the Firestore rules; the gate only decides who gets the files.
+//
+// Client view (/view): the admin sees the site as someone else would. It takes the admin's own
+// session, never the other person's sign-in, and reads that person's real grant or share link, so
+// the session it returns opens exactly their demos and can't read the log, start another view or
+// change anything. Every row it leaves in the log carries the admin's email and `viewingAs`.
 //
 // The old password route (/unlock) takes proof = base64(SHA-256("shippedbysimon-gate-v1\n" +
 // password)); GATE_VERIFIERS holds hex(SHA-256(proof)) per scope. It's off unless turned on.
@@ -43,9 +49,10 @@ const MAX_WRONG = 5; // wrong passwords per visitor ...
 const WINDOW_MS = 15 * 60 * 1000; // ... per 15 minutes
 const TOKEN_TTL_S = 7 * 24 * 3600; // password sessions
 const SIGNIN_TTL_S = 12 * 3600; // sign-in sessions: an invite removed stops working within 12 hours
+const VIEW_TTL_S = 3600; // a client view; the page asks again (and is logged again) after that
 const JWKS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
 const DEMO = /^demo-[a-z0-9]+(-[a-z0-9]+)*$/;
-const SCOPE = /^(admin|museum|invited|demo-[a-z0-9]+(-[a-z0-9]+)*)$/;
+const SCOPE = /^(admin|museum|invited|none|demo-[a-z0-9]+(-[a-z0-9]+)*)$/;
 const BUNDLES = {
   // Demos: the admin opens all of them, a demo's own password only that demo.
   demos: { scopes: null },
@@ -75,6 +82,7 @@ async function handle(request, env, ctx) {
 
   if (url.pathname === '/robots.txt') return new Response('User-agent: *\nDisallow: /\n', { headers: { 'Content-Type': 'text/plain' } });
   if (url.pathname === '/session' && request.method === 'POST') return signIn(request, env, ctx, head);
+  if (url.pathname === '/view' && request.method === 'POST') return viewAs(request, env, ctx, head, url);
   if (url.pathname === '/unlock' && request.method === 'POST') {
     if (env.ALLOW_PASSWORD_UNLOCK !== 'true') return json({ error: 'sign in instead' }, 410, head);
     return unlock(request, env, ctx, head);
@@ -134,8 +142,7 @@ async function signIn(request, env, ctx, head) {
     const share = typeof body?.share === 'string' ? /^([a-z0-9]{8,32})\.([A-Za-z0-9_-]{20,64})$/.exec(body.share) : null;
     if (share && store) {
       const link = await store.get('shareLinks', share[1]).catch(() => null);
-      const today = new Date().toISOString().slice(0, 10);
-      const good = link && link.active === true && DEMO.test(link.demo || '') && typeof link.secretHash === 'string' && safeEqual(await sha256Hex(share[2]), link.secretHash) && (!link.expires || link.expires > today);
+      const good = linkWorks(link) && typeof link.secretHash === 'string' && safeEqual(await sha256Hex(share[2]), link.secretHash);
       if (!good) return refuse(403, 'bad-share-link', { ...who, shareLink: share[1] });
       const grant = (await store.get('grants', email).catch(() => null)) || {};
       const mine = { ...(grant.demos || {}) };
@@ -146,7 +153,7 @@ async function signIn(request, env, ctx, head) {
       via = `share:${share[1]}`;
     }
     const grant = store ? await store.get('grants', email).catch(() => null) : null;
-    demos = Object.keys(grant?.demos || {}).filter((id) => DEMO.test(id)).sort();
+    demos = grantedDemos(grant);
     if (demos.length) scope = 'invited';
   }
   if (!scope) return refuse(403, 'not-invited', who);
@@ -156,6 +163,60 @@ async function signIn(request, env, ctx, head) {
   const token = await makeToken(env, { s: scope, d: demos, u: email, e: expires, i: session });
   log(env, ctx, { event: 'signin', result: 'ok', scope, demos: demos.join(','), via, session, termsVersion: terms?.v, termsAcceptedAt: terms?.at, ...who, ...meta.row });
   return json({ token, scope, demos, email, expires }, 200, head);
+}
+
+const grantedDemos = (grant) => Object.keys(grant?.demos || {}).filter((id) => DEMO.test(id)).sort();
+const linkWorks = (link) => Boolean(link && link.active === true && DEMO.test(link.demo || '') && (!link.expires || link.expires > new Date().toISOString().slice(0, 10)));
+const isAdminEmail = (env, email) => Boolean(env.GATE_ADMIN_EMAIL) && String(email || '').toLowerCase() === env.GATE_ADMIN_EMAIL.toLowerCase();
+
+// ---------- client view (admin only) ----------
+
+// `as` is who to view the site as:
+//   signed-out | share-landing | no-access   kinds of visitor who can open nothing here
+//   share:<link id>                          someone who signed in through that share link
+//   demo:<demo id>                           the same, for a demo that has no link yet
+//   an email address                         that person, with whatever is shared with them now
+async function viewAs(request, env, ctx, head, url) {
+  const auth = await readToken(request, env);
+  if (!auth) return json({ error: 'locked' }, 401, head);
+  const meta = await visitor(request, env);
+  if (auth.s !== 'admin' || auth.as || !isAdminEmail(env, auth.u)) {
+    log(env, ctx, { event: 'view-as', result: 'forbidden', scope: auth.s, session: auth.i, email: auth.u, viewingAs: auth.as, ...meta.row });
+    return json({ error: 'forbidden' }, 403, head);
+  }
+  const body = await request.json().catch(() => null);
+  const as = typeof body?.as === 'string' ? body.as.trim().toLowerCase() : '';
+  const store = firestore(env);
+  let demos = [];
+  const m = /^(share|demo):([a-z0-9-]{1,40})$/.exec(as);
+  try {
+    if (m?.[1] === 'share') {
+      const link = store && (await store.get('shareLinks', m[2]));
+      if (!linkWorks(link)) return json({ error: 'bad-share-link' }, 404, head);
+      demos = [link.demo];
+    } else if (m) {
+      const res = await env.ASSETS.fetch(new Request(new URL('/demos/manifest.json', url.origin)));
+      const list = res.ok ? (await res.json()).gates || [] : [];
+      if (!list.some((g) => g.id === m[2])) return json({ error: 'no such demo' }, 404, head);
+      demos = [m[2]];
+    } else if (/^[^@\s/]+@[^@\s/]+\.[^@\s/]+$/.test(as) && as.length <= 200) {
+      if (isAdminEmail(env, as)) return json({ error: 'self' }, 400, head);
+      // Unlike a sign-in, a failed read must not pass for "nothing is shared with them".
+      if (!store) throw new Error('no store');
+      demos = grantedDemos(await store.get('grants', as));
+    } else if (!['signed-out', 'share-landing', 'no-access'].includes(as)) {
+      return json({ error: 'bad request' }, 400, head);
+    }
+  } catch (e) {
+    console.error('client view', e && e.message);
+    return json({ error: 'down' }, 503, head);
+  }
+  const scope = demos.length ? 'invited' : 'none';
+  const session = randomId();
+  const expires = Math.min(Math.floor(Date.now() / 1000) + VIEW_TTL_S, auth.e);
+  const token = await makeToken(env, { s: scope, d: demos, u: auth.u, e: expires, i: session, as });
+  log(env, ctx, { event: 'view-as', result: 'ok', scope: 'admin', demos: demos.join(','), session, email: auth.u, viewingAs: as, ...meta.row });
+  return json({ token, scope, demos, as, expires }, 200, head);
 }
 
 const projectId = (env) => {
@@ -260,7 +321,7 @@ async function serve(request, env, ctx, head, url) {
   const opened = bundle === 'demos' ? rest.match(/^(demo-[a-z0-9-]+)\.json$/)?.[1] : bundle === 'museum' && rest === 'museum.sealed.json' ? 'museum' : '';
   if (opened) {
     const meta = await visitor(request, env);
-    log(env, ctx, { event: 'open', scope: auth.s, target: opened, session: auth.i, email: auth.u, ...meta.row });
+    log(env, ctx, { event: 'open', scope: auth.as ? 'admin' : auth.s, target: opened, session: auth.i, email: auth.u, viewingAs: auth.as, ...meta.row });
   }
 
   const headers = {
@@ -410,6 +471,7 @@ async function readToken(request, env) {
     return null;
   }
   if (!SCOPE.test(p.s) || typeof p.e !== 'number' || p.e < Date.now() / 1000) return null;
+  if (p.as && !isAdminEmail(env, p.u)) return null; // a client view lasts only while its maker is the admin
   if (p.u) return Array.isArray(p.d) ? p : null; // a sign-in session
   // A password session: a changed password (new verifier) ends the sessions it opened.
   if (env.ALLOW_PASSWORD_UNLOCK !== 'true') return null;

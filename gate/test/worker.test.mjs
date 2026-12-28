@@ -341,3 +341,96 @@ test('a wrong, switched-off or expired share link opens nothing', async () => {
   assert.equal((await tryLink(`def67890.${secret}`)).status, 403);
   assert.equal(docs.has('grants/other@example.com'), false);
 });
+
+// ---------- client view ----------
+
+const adminToken = async () => (await (await signIn(idToken())).json()).token;
+const viewAs = (as, token) => call('/view', { method: 'POST', body: { as }, token });
+const opens = async (token) => {
+  const out = {};
+  for (const p of ['/b/demos/manifest.json', '/b/demos/demo-01.json', '/b/demos/demo-01/ab12.bin', '/b/demos/demo-02.json', '/b/museum/museum.sealed.json', '/b/museum/m/abc.bin', '/b/projects/manifest.json', '/log']) out[p] = (await call(p, { token })).status;
+  return out;
+};
+const CLIENT = 'client@example.org';
+
+test('the admin sees what an invited person can open: the same files as their own sign-in, no more', async () => {
+  delete env.ALLOW_PASSWORD_UNLOCK;
+  grant(CLIENT, ['demo-01']);
+  const res = await viewAs('Client@Example.org', await adminToken());
+  assert.equal(res.status, 200);
+  const v = await res.json();
+  assert.deepEqual([v.scope, v.demos, v.as], ['invited', ['demo-01'], CLIENT]);
+  assert.ok(v.expires - Date.now() / 1000 <= 3600 + 5);
+  const theirs = (await (await signIn(idToken({ email: CLIENT }))).json()).token;
+  assert.deepEqual(await opens(v.token), await opens(theirs));
+  assert.equal((await opens(v.token))['/b/demos/demo-02.json'], 403);
+  const read = async (token) => (await call('/b/demos/manifest.json', { token })).json();
+  assert.deepEqual(await read(v.token), await read(theirs));
+});
+
+test('only the admin can start a client view, and a refused try is logged', async () => {
+  delete env.ALLOW_PASSWORD_UNLOCK;
+  grant(CLIENT, ['demo-01']);
+  grant('other@example.org', ['demo-02']);
+  assert.equal((await viewAs('other@example.org')).status, 401);
+  const theirs = (await (await signIn(idToken({ email: CLIENT }))).json()).token;
+  assert.equal((await viewAs('other@example.org', theirs)).status, 403);
+  assert.equal((await viewAs(CLIENT, theirs)).status, 403);
+  assert.ok(logRows().some((r) => r.event === 'view-as' && r.result === 'forbidden' && r.email === CLIENT));
+  // Not even with a session made by the old password route.
+  env.ALLOW_PASSWORD_UNLOCK = 'true';
+  const { token } = await (await unlock(ADMIN)).json();
+  assert.equal((await viewAs(CLIENT, token)).status, 403);
+});
+
+test('a client view can’t start another one, and ends when its maker stops being the admin', async () => {
+  delete env.ALLOW_PASSWORD_UNLOCK;
+  grant(CLIENT, ['demo-01']);
+  const { token } = await (await viewAs(CLIENT, await adminToken())).json();
+  assert.equal((await viewAs('signed-out', token)).status, 403);
+  env.GATE_ADMIN_EMAIL = 'someone-new@example.com';
+  assert.equal((await call('/b/demos/demo-01.json', { token })).status, 401);
+});
+
+test('the log shows a client view as the admin’s, never as a visit by that person', async () => {
+  delete env.ALLOW_PASSWORD_UNLOCK;
+  grant(CLIENT, ['demo-01']);
+  const { token } = await (await viewAs(CLIENT, await adminToken())).json();
+  await call('/b/demos/demo-01.json', { token });
+  const rows = logRows();
+  assert.ok(!rows.some((r) => r.email === CLIENT));
+  assert.ok(rows.some((r) => r.event === 'view-as' && r.result === 'ok' && r.email === ADMIN_EMAIL && r.viewingAs === CLIENT));
+  assert.ok(rows.some((r) => r.event === 'open' && r.target === 'demo-01' && r.email === ADMIN_EMAIL && r.scope === 'admin' && r.viewingAs === CLIENT));
+});
+
+test('kinds of visitor work before anyone is invited, and change nothing', async () => {
+  delete env.ALLOW_PASSWORD_UNLOCK;
+  const admin = await adminToken();
+  const kept = () => [...docs.keys()].filter((k) => !k.startsWith('accessLog/'));
+  for (const as of ['signed-out', 'share-landing', 'no-access', 'never-invited@example.net']) {
+    const v = await (await viewAs(as, admin)).json();
+    assert.deepEqual([v.scope, v.demos], ['none', []], as);
+    assert.ok(Object.values(await opens(v.token)).every((s) => s === 403), as);
+  }
+  const v = await (await viewAs('demo:demo-02', admin)).json();
+  assert.deepEqual(v.demos, ['demo-02']);
+  assert.equal((await opens(v.token))['/b/demos/demo-01.json'], 403);
+  docs.set('shareLinks/abc12345', { demo: { stringValue: 'demo-01' }, active: { booleanValue: true }, expires: { stringValue: '2099-01-01' } });
+  assert.deepEqual((await (await viewAs('share:abc12345', admin)).json()).demos, ['demo-01']);
+  docs.get('shareLinks/abc12345').active.booleanValue = false;
+  assert.equal((await viewAs('share:abc12345', admin)).status, 404);
+  assert.deepEqual(kept(), ['shareLinks/abc12345'], 'no grant or anything else was written');
+});
+
+test('a client view of nonsense, of yourself or of a missing demo is refused', async () => {
+  const admin = await adminToken();
+  for (const as of ['', 'admin', 'a/b@example.com', '../secrets/admin', 'x@y', null, { s: 'admin' }]) assert.equal((await viewAs(as, admin)).status, 400, String(as));
+  assert.equal((await viewAs(ADMIN_EMAIL.toUpperCase(), admin)).status, 400);
+  assert.equal((await viewAs('demo:demo-99', admin)).status, 404);
+});
+
+test('a database that can’t be read isn’t shown as “nothing shared”', async () => {
+  const admin = await adminToken();
+  globalThis.fetch = (u, i) => (/documents\/grants\//.test(String(u)) ? Promise.resolve(new Response('{}', { status: 500 })) : fakeFetch(u, i));
+  assert.equal((await viewAs(CLIENT, admin)).status, 503);
+});

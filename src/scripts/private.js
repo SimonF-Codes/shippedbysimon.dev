@@ -8,6 +8,7 @@
 
 import { tokenVault, idbKV } from './store/vault.js';
 import { sealedFetch, sealedUrl, forgetSession } from './gate-client.js';
+import { view } from './client-view.js';
 
 const MANIFEST = sealedUrl('projects', 'manifest.json', '/_private/projects/manifest.json');
 const enc = new TextEncoder();
@@ -34,6 +35,7 @@ const openList = async (m, key) => JSON.parse(dec.decode(await crypto.subtle.dec
 
 // The private list if this device unlocked it with this deploy, else null.
 export async function savedProjects() {
+  if (view()) return null; // no one but the admin has these
   try {
     const m = await loadManifest();
     const saved = await keys.get('projects');
@@ -72,6 +74,7 @@ async function openMuseum(url, password) {
 }
 
 export async function lock() {
+  if (view()) return; // the admin's own keys stay
   manifest = null;
   await Promise.all([keys.del('projects'), museumKeys.del('museum'), museumKeys.del('admin'), vault.lock(), forgetSession()]).catch(() => {});
 }

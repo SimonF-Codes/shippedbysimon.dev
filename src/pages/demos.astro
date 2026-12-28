@@ -37,7 +37,7 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
   <section id="unlocked" hidden>
     <div class="demos-head">
       <p class="eyebrow" id="mode-label">Demos · private</p>
-      <button id="lock" class="button" type="button">Lock</button>
+      <button id="lock" class="button" type="button" data-changes>Lock</button>
     </div>
     <div id="view"></div>
   </section>
@@ -107,6 +107,7 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
   import { unlockFromAccount, signOut, enabled, maybeSignedIn } from '../scripts/auth.js';
   import { GATE, sealedUrl, sealedFetch, accessLog, forgetSession, takeShareLinkFromUrl, shareLink, refusalText } from '../scripts/gate-client.js';
   import { adminSettings, adminCards } from '../scripts/admin-view.js';
+  import { demoKeysDb, describe } from '../scripts/client-view.js';
   // The only way in is signing in (src/pages/account.astro, src/scripts/auth.js): the admin's
   // Google account opens every demo, an invited address (or anyone who signed in through a share
   // link) opens the demos shared with it. The keys come from the account (Firestore, under its
@@ -154,10 +155,9 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
 
   // Keys are stored by the salt they belong to, so a new deploy (new salts)
   // simply finds nothing and shows the lock screen again.
-  const DB = 'demo-keys';
   function idb<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
     return new Promise((resolve, reject) => {
-      const open = indexedDB.open(DB, 2);
+      const open = indexedDB.open(demoKeysDb(), 2);
       open.onupgradeneeded = () => {
         if (open.result.objectStoreNames.contains('keys')) open.result.deleteObjectStore('keys');
         open.result.createObjectStore('keys');
@@ -391,9 +391,10 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
       limited: 'Blocked (too many tries)', 'not-invited': 'Turned away (nothing shared)', 'bad-share-link': 'Turned away (bad share link)',
       'no-terms': 'Turned away (terms not accepted)', unverified: 'Turned away (email not verified)', 'bad-sign-in': 'Turned away (sign-in not valid)', wrong: 'Wrong password',
     };
-    const what = (r: LogRow) => (r.event === 'open' ? 'Opened' : r.result === 'ok' ? (r.event === 'signin' ? 'Signed in' : 'Unlocked') : WHY[String(r.result)] || String(r.result ?? ''));
+    const what = (r: LogRow) => (r.event === 'view-as' ? (r.result === 'ok' ? 'Started a client view' : 'Turned away (client view is admin only)') : r.event === 'open' ? (r.viewingAs ? 'Opened in client view' : 'Opened') : r.result === 'ok' ? (r.event === 'signin' ? 'Signed in' : 'Unlocked') : WHY[String(r.result)] || String(r.result ?? ''));
     const cls = (r: LogRow) => (r.event === 'open' || r.result === 'ok' ? 'ok' : 'bad');
-    const who = (r: LogRow) => [r.email, r.scope === 'admin' ? 'admin' : String(r.via ?? '').startsWith('share:') ? 'share link' : ''].filter(Boolean).join(' · ');
+    // A client view's rows are always the admin's own, never a visit by the person viewed.
+    const who = (r: LogRow) => [r.email, r.scope === 'admin' ? 'admin' : String(r.via ?? '').startsWith('share:') ? 'share link' : '', r.viewingAs ? `viewing as ${describe(String(r.viewingAs)).label}` : ''].filter(Boolean).join(' · ');
     const place = (r: LogRow) => [r.city, r.region, r.country].filter(Boolean).join(', ');
     const browser = (r: LogRow) => {
       const ua = String(r.userAgent ?? '');
@@ -403,7 +404,7 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
     };
     return (
       '<p><a href="#">← All demos</a></p><h1>Access log</h1>' +
-      `<p class="muted">The latest ${rows.length} unlocks and opened demos.${err ? ' The log store isn’t set up yet, so rows only reach the gate’s own console.' : ''}</p>` +
+      `<p class="muted">The latest ${rows.length} sign-ins, opened demos and client views.${err ? ' The log store isn’t set up yet, so rows only reach the gate’s own console.' : ''}</p>` +
       '<div class="log-wrap"><table class="log"><thead><tr><th>When</th><th>What</th><th>Demo</th><th>Who</th><th>Where</th><th>Browser</th><th>Visitor</th></tr></thead><tbody>' +
       rows
         .map((r) =>
