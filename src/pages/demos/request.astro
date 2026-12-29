@@ -1,0 +1,267 @@
+---
+// Copyright (c) 2026 Simon Fridlyand. All rights reserved. Proprietary; see LICENSE.
+// SPDX-License-Identifier: LicenseRef-Proprietary
+import Base from '../../layouts/Base.astro';
+import TermsAgree from '../../components/TermsAgree.astro';
+---
+
+<!-- Where someone without access asks for a demo. They sign in first, so every request comes from
+     a real address, then type their company and name. The gate (gate/src/worker.js) says only
+     whether that company has a demo: nothing in this page, or in anything it loads, holds a
+     client's name, and the pop-up repeats only what the person typed. A request opens nothing
+     until the admin approves it on /dashboard/. -->
+<Base title="Ask for a demo" description="Ask Simon for access to a demo, or for a new one." noindex auth="session">
+  <section class="center">
+    <div class="card narrow">
+      <p class="eyebrow">Demos</p>
+      <h1 id="r-title" tabindex="-1">Ask for a demo</h1>
+      <noscript><p>Asking for a demo needs JavaScript.</p></noscript>
+
+      <div id="r-busy"><p class="muted">Checking…</p></div>
+
+      <div id="r-out" hidden>
+        <p class="muted">Sign in first, so Simon knows who’s asking and where to send the answer. Any Google account or email address works.</p>
+        <a class="button primary" href="/account/?next=/demos/request/">Sign in to ask</a>
+      </div>
+
+      <div id="r-admin" hidden>
+        <p class="muted">This page is for visitors. What they send you is on your dashboard.</p>
+        <a class="button primary" href="/dashboard/">User dashboard</a>
+      </div>
+
+      <form id="r-who" hidden autocomplete="on" data-changes>
+        <p class="muted">Type your company and your name. You’re signed in as <b id="r-email"></b>.</p>
+        <label class="f" for="r-company">Company<input id="r-company" name="organization" required minlength="2" maxlength="80" autocomplete="off" /></label>
+        <label class="f" for="r-name">Your name<input id="r-name" name="name" required minlength="2" maxlength="80" autocomplete="name" /></label>
+        <div id="r-terms"><TermsAgree /></div>
+        <button class="button primary" type="submit">Continue</button>
+      </form>
+
+      <form id="r-new" hidden autocomplete="off" data-changes>
+        <h2 tabindex="-1">Request a new demo</h2>
+        <p class="muted" id="r-new-why"></p>
+        <p class="who"><span id="r-new-who"></span> <button class="link" type="button" id="r-change">Change</button></p>
+        <label class="f" for="r-details">What would you like it to show?<textarea id="r-details" required minlength="10" maxlength="1500" rows="5" placeholder="What it’s for, who would use it, anything it has to do"></textarea></label>
+        <label class="f" for="r-website">Your website (optional)<input id="r-website" maxlength="200" inputmode="url" /></label>
+        <button class="button primary" type="submit">Send request</button>
+      </form>
+
+      <div id="r-sent" hidden>
+        <p id="r-sent-text"></p>
+      </div>
+
+      <p id="r-msg" class="msg" role="status" aria-live="polite"></p>
+
+      <div id="r-mine" hidden>
+        <h2>Your requests</h2>
+        <ul id="r-mine-list"></ul>
+      </div>
+
+      <p class="fine" id="r-kept">
+        What’s kept when you ask: your name, company and what you write here, the address you signed in with, the time, an approximate location, your network
+        and your browser. Company names you check are kept too. Only Simon sees it. To have a request deleted, email him from the link at the bottom of this page.
+      </p>
+    </div>
+  </section>
+
+  <dialog id="r-match" class="match" aria-labelledby="r-match-title">
+    <h2 id="r-match-title">There’s a demo for you</h2>
+    <p>A demo is set up for <b id="r-match-company"></b>. Ask Simon to open it for <b id="r-match-name"></b> (<span id="r-match-email"></span>)?</p>
+    <div class="acts">
+      <button class="button" type="button" id="r-match-no">No, that’s not us</button>
+      <button class="button primary" type="button" id="r-match-yes" data-changes>Yes, ask for access</button>
+    </div>
+  </dialog>
+</Base>
+
+<style>
+  .center { display: grid; justify-items: center; min-height: 50vh; align-content: center; }
+  .narrow { max-width: 480px; width: 100%; padding: 30px 26px; }
+  h1 { font-size: 1.8rem; }
+  h1:focus, h2:focus { outline: none; }
+  h2 { font-size: 1.2rem; margin: 0 0 8px; }
+  form { display: grid; gap: 14px; justify-items: start; }
+  form p { margin: 0; overflow-wrap: anywhere; }
+  .f { display: grid; gap: 6px; width: 100%; font-weight: 600; font-size: 0.95rem; }
+  input:not([type='checkbox']), textarea {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--field-line);
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+    font-weight: 400;
+  }
+  textarea { resize: vertical; }
+  input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .who { font-size: 0.95rem; }
+  .link { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+  .msg { margin: 14px 0 0; min-height: 1.2em; }
+  #r-mine { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
+  #r-mine ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+  /* :global because the rows are added by the script below. */
+  #r-mine :global(li) { display: flex; justify-content: space-between; gap: 12px; font-size: 0.92rem; overflow-wrap: anywhere; }
+  .fine { color: var(--muted); margin: 18px 0 0; font-size: 0.8rem; line-height: 1.5; }
+  .match { max-width: 440px; width: calc(100vw - 32px); color: var(--text); background: var(--bg); border: 1px solid var(--field-line); border-radius: 14px; padding: 24px; }
+  .match::backdrop { background: rgba(0, 0, 0, 0.6); }
+  .match p { overflow-wrap: anywhere; }
+  .acts { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 18px; }
+</style>
+
+<script>
+  import { maybeSignedIn, user, readSettings } from '../../scripts/auth.js';
+  import { askForDemo, refusalText, GateRefused, GATE } from '../../scripts/gate-client.js';
+  import { accepted, agreed, agreeBox } from '../../scripts/terms';
+
+  const $ = (id: string) => document.getElementById(id) as any;
+  type Kind = 'existing' | 'new';
+  type Mine = { company: string; kind: Kind; status: string; at: string };
+  let who = { company: '', name: '' };
+  let email = '';
+
+  const PARTS = ['busy', 'out', 'admin', 'who', 'new', 'sent'];
+  function show(part: string) {
+    for (const p of PARTS) $(`r-${p}`).hidden = p !== part;
+    $('r-kept').hidden = !['who', 'new'].includes(part);
+  }
+
+  // Why the gate said no, in words.
+  function refused(a: { status: number; error?: string; retryAfter?: number }): string {
+    if (a.error === 'blocked') return 'This account can’t send requests.';
+    if (a.error === 'sends-used') return 'That’s all the requests that can be sent today. Try again tomorrow.';
+    if (a.error === 'terms') return 'Tick the box to accept the Terms of Access first.';
+    if (a.error === 'missing') return 'Fill in your company, your name and a line about the demo.';
+    if (a.error === 'limited') return refusalText(new GateRefused('limited', a.retryAfter || 900));
+    if (a.status === 401) return 'Your sign-in has ended. Sign in again to ask.';
+    return 'This can’t be reached right now. Try again in a moment.';
+  }
+
+  const STATUS: Record<string, string> = { open: 'Waiting for Simon', approved: 'Approved', answered: 'Answered', declined: 'Not approved' };
+  async function showMine() {
+    const a = await askForDemo('mine').catch(() => null);
+    const list: Mine[] = a?.ok ? a.requests : [];
+    $('r-mine').hidden = !list.length;
+    $('r-mine-list').replaceChildren(
+      ...list.map((r) => {
+        const li = document.createElement('li');
+        const [what, state] = [document.createElement('span'), document.createElement('span')];
+        what.textContent = `${r.company}${r.kind === 'new' ? ' · new demo' : ''}`;
+        if (r.status === 'approved') {
+          const link = document.createElement('a');
+          link.href = '/account/';
+          link.textContent = 'Approved: open it';
+          state.append(link);
+        } else state.textContent = STATUS[r.status] || r.status;
+        state.className = 'muted';
+        li.append(what, state);
+        return li;
+      }),
+    );
+    return a;
+  }
+
+  // One thing at a time: a second press while the gate is answering does nothing.
+  let busy = false;
+  async function once(form: HTMLElement, fn: () => Promise<void>) {
+    if (busy) return;
+    busy = true;
+    const button = form.querySelector<HTMLButtonElement>('button.primary')!;
+    button.disabled = true;
+    $('r-msg').textContent = '';
+    try {
+      await fn();
+    } catch (e) {
+      $('r-msg').textContent = refusalText(e);
+    } finally {
+      busy = false;
+      button.disabled = false;
+    }
+  }
+
+  function showNew(why: string) {
+    $('r-new-why').textContent = why;
+    $('r-new-who').textContent = `${who.name}, ${who.company}`;
+    show('new');
+    $('r-new').querySelector('h2').focus();
+  }
+
+  async function send(kind: Kind) {
+    const a = await askForDemo('send', { ...who, kind, details: $('r-details').value, website: $('r-website').value.trim() });
+    if (!a.ok) {
+      $('r-msg').textContent = refused(a);
+      return;
+    }
+    $('r-sent-text').textContent = a.waiting
+      ? 'You’ve already asked for this, and it’s waiting for Simon.'
+      : `Sent to Simon. If he says yes, a sign-in link goes to ${email}. Nothing opens until then.`;
+    show('sent');
+    $('r-title').textContent = a.waiting ? 'Already sent' : 'Request sent';
+    $('r-title').focus();
+    await showMine();
+  }
+
+  $('r-who').addEventListener('submit', (ev: Event) => {
+    ev.preventDefault();
+    const form = $('r-who');
+    if (!accepted() && !agreed(form, 'demo-request', $('r-msg'))) return;
+    who = { company: $('r-company').value.trim(), name: $('r-name').value.trim() };
+    once(form, async () => {
+      const a = await askForDemo('check', who);
+      if (a.ok && a.match) {
+        $('r-match-company').textContent = who.company;
+        $('r-match-name').textContent = who.name;
+        $('r-match-email').textContent = email;
+        $('r-match').showModal();
+        return;
+      }
+      if (a.ok) return showNew(`No demo matched “${who.company}”. If the name is spelled right, tell Simon what you’d like to see.`);
+      if (a.error === 'checks-used') return showNew('That’s all the names that can be checked today. Tell Simon what you’re after, and he’ll match it up himself.');
+      $('r-msg').textContent = refused(a);
+    });
+  });
+  $('r-match-yes').addEventListener('click', () => {
+    $('r-match').close();
+    once($('r-match'), () => send('existing'));
+  });
+  $('r-match-no').addEventListener('click', () => {
+    $('r-match').close();
+    showNew('Tell Simon what you’d like to see.');
+  });
+  $('r-new').addEventListener('submit', (ev: Event) => {
+    ev.preventDefault();
+    once($('r-new'), () => send('new'));
+  });
+  $('r-change').addEventListener('click', () => {
+    show('who');
+    $('r-company').focus();
+  });
+
+  (async () => {
+    if (!GATE || !maybeSignedIn()) return show('out');
+    try {
+      const u = await user();
+      if (!u) return show('out');
+      email = u.email || '';
+      if ((await readSettings()) !== false) return show('admin');
+      $('r-email').textContent = email;
+      // Already accepted here at sign-in: the box isn't needed again.
+      const box = agreeBox($('r-who'));
+      if (accepted()) {
+        $('r-terms').hidden = true;
+        if (box) box.required = false;
+      }
+      show('who');
+      if (accepted()) {
+        const a = await showMine();
+        if (a?.error === 'blocked') {
+          show('sent');
+          $('r-sent-text').textContent = refused(a);
+        }
+      }
+    } catch (e) {
+      show('out');
+      $('r-msg').textContent = refusalText(e);
+    }
+  })();
+</script>

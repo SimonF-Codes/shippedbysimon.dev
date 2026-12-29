@@ -9,14 +9,15 @@
 //         "stack": ["..."], "url": "/projects/<slug>/", "board": "<site-data project folder>",
 //         "prefix": "XX", "parts": ["..."], "museum": true, "markers": ["..."] } ] }
 //
-// Opened with DEMOS_ADMIN_KEY (the admin demo key, one key for everything private), with its
-// own salt (PBKDF2-SHA256, 600,000 iterations) and AES-256-GCM. The output is git-ignored and
+// Opened with the deploy's SEAL_KEY (seal-key.mjs), which the gate gives to the admin alone, with
+// its own salt (PBKDF2-SHA256, 600,000 iterations) and AES-256-GCM. The output is git-ignored and
 // rebuilt on every deploy. Board tickets themselves are never in the build: the unlocked board
 // page reads them from the private site-data repo with the token kept on each device.
 
 import { mkdir, readFile, rm, writeFile, appendFile } from 'node:fs/promises';
 import { webcrypto as crypto } from 'node:crypto';
 import path from 'node:path';
+import { sealKey } from './seal-key.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const SRC = path.join(ROOT, 'blog-drafts', 'projects', 'projects.json');
@@ -27,8 +28,7 @@ const fail = (msg) => {
   process.exit(1);
 };
 
-const adminKey = process.env.DEMOS_ADMIN_KEY ?? '';
-if (adminKey.length < 20) fail('DEMOS_ADMIN_KEY is missing or shorter than 20 characters.');
+const adminKey = sealKey();
 
 const enc = new TextEncoder();
 const b64 = (buf) => Buffer.from(buf instanceof ArrayBuffer ? new Uint8Array(buf) : buf).toString('base64');

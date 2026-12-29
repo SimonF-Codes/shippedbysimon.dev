@@ -3,8 +3,8 @@
 #
 # The gate Worker (see src/worker.js and docs/private-content.md).
 # Deployed by the deploy workflow on main (scripts/gate-deploy.mjs), never by hand.
-# Secrets (GATE_VERIFIERS, GATE_SESSION_SECRET, FIREBASE_LOG_SA) are sent with
-# each deploy from the GitHub Actions secrets; none of them is in this file.
+# Its secrets (listed at the top of src/worker.js) are sent with each deploy; none of
+# them is in this file.
 name = "shippedbysimon-gate"
 main = "src/worker.js"
 compatibility_date = "2026-12-01"

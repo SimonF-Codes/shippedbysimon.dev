@@ -1,0 +1,438 @@
+---
+// Copyright (c) 2026 Simon Fridlyand. All rights reserved. Proprietary; see LICENSE.
+// SPDX-License-Identifier: LicenseRef-Proprietary
+import Base from '../layouts/Base.astro';
+---
+
+<!-- The admin's own page: demo requests, who can open what, blocked accounts, share links and
+     alerts. Nothing about anyone is in it. Everything shown comes from the gate, and everything
+     changed goes through it (gate/src/worker.js, GET and POST /admin), which answers only the
+     admin's own Google sign-in. Anyone else sees the "not for this account" line. -->
+<Base title="Dashboard" description="Private." noindex auth="session">
+  <p class="eyebrow">Admin</p>
+  <h1 tabindex="-1" id="d-title">User dashboard</h1>
+
+  <div id="d-shut">
+    <p id="d-shut-text" class="muted">Checking…</p>
+    <p><a id="d-signin" class="button primary" href="/account/?next=/dashboard/" hidden>Sign in</a></p>
+  </div>
+
+  <div id="d-open" hidden>
+    <p class="muted">Who’s asking, who can open what, and who can’t. <a href="/demos/#/_log">Access log</a> · <a href="/account/">Account</a></p>
+    <p id="d-msg" class="msg" role="status" aria-live="polite"></p>
+
+    <section aria-labelledby="d-req-h">
+      <h2 id="d-req-h">Requests</h2>
+      <ul id="d-requests" class="rows"></ul>
+      <details id="d-past" hidden>
+        <summary>Answered before</summary>
+        <ul id="d-past-list" class="rows"></ul>
+      </details>
+    </section>
+
+    <section aria-labelledby="d-people-h">
+      <h2 id="d-people-h">People</h2>
+      <ul id="d-people" class="rows"></ul>
+    </section>
+
+    <section aria-labelledby="d-give-h">
+      <h2 id="d-give-h">Give someone access</h2>
+      <p class="muted">They get an email with a sign-in link, accept the Terms of Access, and see only the demos you pick.</p>
+      <form id="d-give" autocomplete="off">
+        <label class="f" for="d-give-email">Their email address<input id="d-give-email" type="email" required autocomplete="off" /></label>
+        <fieldset id="d-give-demos"></fieldset>
+        <button class="button primary" type="submit">Give access and email them</button>
+      </form>
+      <p id="d-give-msg" class="msg" role="status" aria-live="polite"></p>
+    </section>
+
+    <section aria-labelledby="d-links-h">
+      <h2 id="d-links-h">Share links</h2>
+      <p class="muted">Anyone who has a link can open that one demo after they sign in and accept the terms. A link that’s off lets no one new in.</p>
+      <form id="d-link" autocomplete="off">
+        <label class="f" for="d-link-demo">Demo<select id="d-link-demo"></select></label>
+        <button class="button" type="submit">Make a link</button>
+      </form>
+      <p id="d-link-new" class="msg" role="status" aria-live="polite"></p>
+      <ul id="d-links" class="rows"></ul>
+    </section>
+
+    <section aria-labelledby="d-alert-h">
+      <h2 id="d-alert-h">Alerts</h2>
+      <p class="muted">Get a notification on this device when someone sends a request. It says only that one came in.</p>
+      <p class="acts">
+        <button class="button primary" type="button" id="d-alert-on">Turn on for this device</button>
+        <button class="button" type="button" id="d-alert-off" hidden>Turn off for this device</button>
+        <button class="button" type="button" id="d-alert-test" hidden>Send a test</button>
+      </p>
+      <p id="d-alert-msg" class="msg" role="status" aria-live="polite"></p>
+      <ul id="d-devices" class="rows"></ul>
+    </section>
+  </div>
+
+  <dialog id="d-sure" class="sure" aria-labelledby="d-sure-h">
+    <h2 id="d-sure-h"></h2>
+    <p id="d-sure-text"></p>
+    <form method="dialog" class="acts">
+      <button class="button" value="">Cancel</button>
+      <button class="button primary" value="yes" id="d-sure-yes"></button>
+    </form>
+  </dialog>
+</Base>
+
+<style>
+  h1:focus { outline: none; }
+  section { margin-top: 40px; }
+  section h2 { margin-top: 0; }
+  .msg { margin: 10px 0 0; min-height: 1.2em; }
+  form { display: grid; gap: 12px; justify-items: start; margin-top: 12px; }
+  .f { display: grid; gap: 6px; width: 100%; max-width: 420px; font-weight: 600; font-size: 0.95rem; }
+  input[type='email'], select, #d-open :global(select), #d-open :global(.share-out) {
+    width: 100%; min-width: 0; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--field-line); background: var(--bg); color: var(--text); font: inherit; font-weight: 400;
+  }
+  fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 6px; }
+  fieldset :global(label) { display: flex; gap: 8px; align-items: center; }
+  details { margin-top: 16px; }
+  summary { cursor: pointer; width: max-content; color: var(--muted); }
+  .rows { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 12px; }
+  .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  /* :global because the rows are added by the script below. */
+  .rows :global(li) { overflow-wrap: anywhere; }
+  .rows :global(p) { margin: 0; }
+  .rows :global(li.card) { padding: 16px 18px; display: grid; gap: 8px; }
+  .rows :global(.who) { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; justify-content: space-between; }
+  .rows :global(.small) { font-size: 0.88rem; color: var(--muted); }
+  .rows :global(.said) { white-space: pre-wrap; border-left: 2px solid var(--line); padding-left: 12px; font-size: 0.95rem; }
+  .rows :global(.acts) { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 4px; }
+  .rows :global(.acts select) { width: auto; flex: 1 1 200px; max-width: 320px; padding: 7px 10px; font-size: 0.9rem; }
+  .rows :global(.button) { padding: 8px 12px; font-size: 0.85rem; }
+  .rows :global(.tag) { font: 600 0.7rem/1 var(--mono); text-transform: uppercase; letter-spacing: 0.06em; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); color: var(--muted); flex: none; }
+  .rows :global(.tag.on) { color: var(--accent); }
+  .rows :global(.tag.off), .rows :global(.warn) { color: var(--danger); }
+  .sure { max-width: 440px; width: calc(100vw - 32px); color: var(--text); background: var(--bg); border: 1px solid var(--field-line); border-radius: 14px; padding: 24px; }
+  .sure::backdrop { background: rgba(0, 0, 0, 0.6); }
+  .sure h2 { margin: 0 0 8px; font-size: 1.2rem; overflow-wrap: anywhere; }
+  .sure .acts { justify-content: flex-end; margin-top: 18px; }
+</style>
+
+<script>
+  import * as account from '../scripts/auth.js';
+  import { adminState, adminDo, startView, refusalText, GateRefused, GATE } from '../scripts/gate-client.js';
+  import { openAllDemos, forgetDemos } from '../scripts/demo-keys.js';
+  import { describe, view } from '../scripts/client-view.js';
+  import { reduceCompany } from '../../gate/src/company.js';
+
+  type Demo = { id: string; name: string; client: string; expires?: string };
+  type Request = { id: string; at: string; status: string; kind: string; name: string; company: string; email: string; provider?: string; details?: string; website?: string; demo?: string; given?: string; ipHash?: string; city?: string; country?: string };
+  type State = {
+    requests: Request[];
+    people: { email: string; demos: { id: string; name: string; via: string }[] }[];
+    blocked: { account: string; email: string; at: string; networks: string[] }[];
+    seen: Record<string, { at: string; place: string; networks: string[] }>;
+    devices: { id: string; label: string; at: string }[];
+  };
+
+  const $ = (id: string) => document.getElementById(id) as any;
+  const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const when = (at: string) => new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  let demos: Demo[] = [];
+  let state: State;
+  let me = '';
+
+  const demoName = (id: string) => demos.find((d) => d.id === id)?.name || id;
+  const options = (chosen = '') =>
+    (chosen ? '' : '<option value="">Pick a demo…</option>') + demos.map((d) => `<option value="${esc(d.id)}"${d.id === chosen ? ' selected' : ''}>${esc(d.name)}${d.client ? ` (${esc(d.client)})` : ''}</option>`).join('');
+
+  // How many letters apart two short names are, for spotting a client's name typed slightly wrong.
+  function apart(a: string, b: string) {
+    let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const next = [i];
+      for (let j = 1; j <= b.length; j++) next[j] = Math.min(next[j - 1] + 1, row[j] + 1, row[j - 1] + Number(a[i - 1] !== b[j - 1]));
+      row = next;
+    }
+    return row[b.length];
+  }
+  function closeTo(company: string) {
+    const typed = reduceCompany(company);
+    return demos.find((d) => {
+      const name = reduceCompany(d.client);
+      return name.length >= 4 && typed.length >= 4 && (apart(typed, name) <= 2 || typed.includes(name) || name.includes(typed));
+    });
+  }
+
+  // Someone blocked may come back under another address: the network it came from gives that away.
+  const blockedOn = (networks: string[]) => state.blocked.find((b) => b.networks.some((n) => networks.includes(n)));
+
+  function requestCard(r: Request) {
+    const near = r.demo ? null : closeTo(r.company);
+    const picked = demos.some((d) => d.id === r.demo) ? r.demo! : near?.id || '';
+    const known = blockedOn([r.ipHash || '']);
+    return `<li class="card" data-id="${esc(r.id)}" data-email="${esc(r.email)}">
+      <div class="who"><b>${esc(r.name)}, ${esc(r.company)}</b><span class="tag">${r.kind === 'existing' ? 'Access' : 'New demo'}</span></div>
+      <p class="small"><a href="mailto:${esc(r.email)}">${esc(r.email)}</a> · ${esc(when(r.at))}${r.city || r.country ? ` · ${esc([r.city, r.country].filter(Boolean).join(', '))}` : ''}</p>
+      ${r.demo ? `<p class="small">This company has a demo: ${esc(demoName(r.demo))}.</p>` : near ? `<p class="small">The name is close to ${esc(near.client)}, who has a demo: ${esc(near.name)}.</p>` : ''}
+      ${r.details ? `<p class="said">${esc(r.details)}</p>` : ''}${r.website ? `<p class="small">Website: ${esc(r.website)}</p>` : ''}
+      ${known ? `<p class="small warn">Same network as ${esc(known.email)}, who is blocked.</p>` : ''}
+      <div class="acts">${demos.length ? `<select aria-label="Demo to share">${options(picked)}</select><button class="button primary" type="button" data-act="approve">Approve and email them</button>` : ''}
+        <button class="button" type="button" data-act="answered">Mark answered</button><button class="button" type="button" data-act="decline">Decline</button><button class="button" type="button" data-act="block">Block</button></div></li>`;
+  }
+
+  const VIA: Record<string, string> = { invite: 'you gave access', share: 'through a share link', request: 'you approved a request' };
+  const via = (v: string) => VIA[v.split(':')[0]] || '';
+
+  // Everyone who can open something, everyone blocked, and anyone else who signed in or asked lately.
+  function personCards() {
+    const rows = new Map<string, { email: string; demos: State['people'][0]['demos']; blocked: boolean }>();
+    for (const p of state.people) rows.set(p.email, { email: p.email, demos: p.demos, blocked: false });
+    for (const email of Object.keys(state.seen)) if (!rows.has(email)) rows.set(email, { email, demos: [], blocked: false });
+    for (const b of state.blocked) rows.set(b.email, { email: b.email, demos: [], blocked: true });
+    rows.delete(me);
+    const order = (p: { demos: unknown[]; blocked: boolean }) => (p.blocked ? 1 : p.demos.length ? 0 : 2);
+    return [...rows.values()]
+      .sort((a, b) => order(a) - order(b) || a.email.localeCompare(b.email))
+      .map((p) => {
+        const seen = state.seen[p.email];
+        const known = p.blocked ? undefined : blockedOn(seen?.networks || []);
+        return `<li class="card" data-email="${esc(p.email)}">
+        <div class="who"><b>${esc(p.email)}</b><span class="tag ${p.blocked ? 'off' : p.demos.length ? 'on' : ''}">${p.blocked ? 'Blocked' : p.demos.length ? 'Has access' : 'No access'}</span></div>
+        <p class="small">${p.blocked ? 'Can’t sign in, ask, or use a share link.' : p.demos.length ? p.demos.map((d) => `${esc(d.name)}${via(d.via) ? ` (${via(d.via)})` : ''}`).join(', ') : 'Signed in or asked, but nothing is shared with them.'}${seen ? ` Last here ${esc(when(seen.at))}${seen.place ? `, ${esc(seen.place)}` : ''}.` : ''}</p>
+        ${known ? `<p class="small warn">Same network as ${esc(known.email)}, who is blocked.</p>` : ''}
+        <div class="acts">${
+          p.blocked
+            ? '<button class="button" type="button" data-act="unblock">Unblock</button>'
+            : `${p.demos.length ? '<button class="button" type="button" data-act="view">View as</button><button class="button" type="button" data-act="remove">Remove access</button>' : ''}<button class="button" type="button" data-act="block">Block</button>`
+        }</div></li>`;
+      })
+      .join('');
+  }
+
+  function render() {
+    const open = state.requests.filter((r) => r.status === 'open');
+    const past = state.requests.filter((r) => r.status !== 'open');
+    $('d-req-h').textContent = open.length ? `Requests · ${open.length} waiting` : 'Requests';
+    $('d-requests').innerHTML = open.map(requestCard).join('') || '<li class="muted">Nothing is waiting.</li>';
+    $('d-past').hidden = !past.length;
+    const SAID: Record<string, string> = { approved: 'Approved', declined: 'Declined', answered: 'Answered' };
+    $('d-past-list').innerHTML = past
+      .map((r) => `<li class="card" data-id="${esc(r.id)}" data-email="${esc(r.email)}"><div class="who"><b>${esc(r.name)}, ${esc(r.company)}</b><span class="tag">${esc(SAID[r.status] || r.status)}</span></div>
+        <p class="small">${esc(r.email)} · ${esc(when(r.at))}${r.given ? ` · ${esc(r.given.split(',').map(demoName).join(', '))}` : ''}</p>${r.details ? `<p class="said">${esc(r.details)}</p>` : ''}
+        <div class="acts"><button class="button" type="button" data-act="forget">Delete this record</button></div></li>`)
+      .join('');
+    $('d-people').innerHTML = personCards() || '<li class="muted">No one but you yet.</li>';
+    $('d-devices').innerHTML = state.devices.map((d) => `<li class="small">${esc(d.label)}, since ${esc(when(d.at))} <button class="button" type="button" data-device="${esc(d.id)}">Turn off</button></li>`).join('');
+  }
+
+  async function reload() {
+    state = await adminState();
+    render();
+  }
+
+  // Asks before a change that takes something away. Resolves true on yes.
+  function sure(title: string, text: string, yes: string): Promise<boolean> {
+    $('d-sure-h').textContent = title;
+    $('d-sure-text').textContent = text;
+    $('d-sure-yes').textContent = yes;
+    const d = $('d-sure') as HTMLDialogElement;
+    d.returnValue = '';
+    return new Promise((resolve) => {
+      d.addEventListener('close', () => resolve(d.returnValue === 'yes'), { once: true });
+      d.showModal();
+    });
+  }
+
+  // Emailing is Firebase's job and has a small daily limit, so it can fail after the access is given.
+  async function emailed(email: string) {
+    try {
+      await account.emailThemALink(email);
+      return `${email} has access, and a sign-in link is on its way to them.`;
+    } catch {
+      return `${email} has access, but the email couldn’t be sent (there’s a small daily limit). Tell them to sign in at ${location.host}/account/.`;
+    }
+  }
+
+  async function change(button: HTMLButtonElement, fn: () => Promise<string>, where = 'd-msg') {
+    if (button.disabled) return;
+    button.disabled = true;
+    $(where).textContent = 'Working…';
+    try {
+      $(where).textContent = await fn();
+      await reload();
+    } catch (e) {
+      $(where).textContent = refusalText(e);
+    } finally {
+      button.disabled = false;
+    }
+    if (where === 'd-msg') $('d-msg').scrollIntoView({ block: 'nearest' });
+  }
+
+  $('d-open').addEventListener('click', async (e: Event) => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-act]');
+    const row = b?.closest<HTMLElement>('li');
+    if (!b || !row) return;
+    const [act, id, email] = [b.dataset.act!, row.dataset.id || '', row.dataset.email || ''];
+    if (act === 'approve') {
+      const pick = row.querySelector('select')!.value;
+      if (!pick) {
+        $('d-msg').textContent = 'Pick which demo to share first.';
+        return row.querySelector('select')!.focus();
+      }
+      return change(b, async () => {
+        await adminDo('approve', { id, demos: [{ id: pick, name: demoName(pick) }] });
+        return emailed(email);
+      });
+    }
+    if (act === 'block') {
+      const link = state.people.find((p) => p.email === email)?.demos.some((d) => d.via.startsWith('share:'));
+      if (!(await sure(`Block ${email}?`, `They lose any access within a minute and can’t sign in, ask again or use a share link.${link ? ' The share link they came through is turned off for everyone.' : ''}`, 'Block'))) return;
+      const networks = [...new Set([...(state.seen[email]?.networks || []), ...state.requests.filter((r) => r.email === email).map((r) => r.ipHash || '')])].filter(Boolean);
+      return change(b, async () => {
+        const { linksOff } = await adminDo('block', { email, networks });
+        listLinks();
+        return `${email} is blocked.${linksOff ? ' The share link they used is off.' : ''}`;
+      });
+    }
+    if (act === 'remove') {
+      if (!(await sure(`Remove access for ${email}?`, 'They lose it within a minute. A share link that’s still on would let them back in: block them to stop that too.', 'Remove access'))) return;
+      return change(b, async () => (await adminDo('remove', { email }), `${email} can’t open anything now.`));
+    }
+    if (act === 'view') {
+      $('d-msg').textContent = 'Opening…';
+      try {
+        await startView(email, describe(email));
+        await forgetDemos();
+        location.assign('/account/');
+      } catch (err) {
+        $('d-msg').textContent = refusalText(err);
+      }
+      return;
+    }
+    const SAY: Record<string, string> = { answered: 'Marked answered.', decline: 'Declined. They see “Not approved” on the request page; no email is sent.', unblock: `${email} is unblocked. Nothing is shared with them until you share it.`, forget: 'Deleted.' };
+    if (SAY[act]) return change(b, async () => (await adminDo(act, act === 'unblock' ? { email } : { id }), SAY[act]));
+  });
+
+  $('d-give').addEventListener('submit', (e: Event) => {
+    e.preventDefault();
+    const email = $('d-give-email').value.trim().toLowerCase();
+    const ids = [...$('d-give-demos').querySelectorAll('input:checked')].map((x: HTMLInputElement) => x.value);
+    if (!ids.length) return ($('d-give-msg').textContent = 'Pick at least one demo.');
+    change($('d-give').querySelector('button'), async () => {
+      await adminDo('share', { email, demos: ids.map((id) => ({ id, name: demoName(id) })) });
+      $('d-give-email').value = '';
+      return emailed(email);
+    }, 'd-give-msg');
+  });
+
+  // ---------- share links ----------
+  async function listLinks() {
+    try {
+      const all = await account.shareLinks();
+      $('d-links').innerHTML = all.length
+        ? all.map((l) => `<li>${esc(l.name || l.demo)} <span class="small">${l.active ? 'on' : 'off'}${l.expires ? `, until ${esc(l.expires)}` : ''}</span> <button class="button" type="button" data-share="${esc(l.id)}" data-on="${l.active ? '0' : '1'}">${l.active ? 'Turn off' : 'Turn on'}</button></li>`).join('')
+        : '<li class="muted">No links yet.</li>';
+    } catch {
+      $('d-links').innerHTML = '<li class="muted">Couldn’t load the links.</li>';
+    }
+  }
+  $('d-link').addEventListener('submit', async (e: Event) => {
+    e.preventDefault();
+    const d = demos.find((x) => x.id === $('d-link-demo').value);
+    if (!d) return;
+    $('d-link-new').textContent = 'Making the link…';
+    try {
+      const link = await account.makeShareLink(d);
+      $('d-link-new').innerHTML = `Copy this link now: it isn't shown again. <input class="share-out" readonly value="${esc(link)}" aria-label="Share link" />`;
+      $('d-link-new').querySelector('input')?.select();
+      listLinks();
+    } catch {
+      $('d-link-new').textContent = 'Couldn’t make the link. Try again.';
+    }
+  });
+  $('d-links').addEventListener('click', async (e: Event) => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-share]');
+    if (!b) return;
+    try {
+      await account.setShareLinkActive(b.dataset.share!, b.dataset.on === '1');
+      listLinks();
+    } catch {
+      $('d-link-new').textContent = 'Couldn’t change that link. Try again.';
+    }
+  });
+
+  // ---------- alerts on this device (public/notify-sw.js, gate/src/push.js) ----------
+  const SW = '/notify-sw.js';
+  const SCOPE = '/dashboard/';
+  const canAlert = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const subscription = async () => (await (await navigator.serviceWorker.getRegistration(SCOPE))?.pushManager.getSubscription()) || null;
+
+  function thisDevice() {
+    const ua = navigator.userAgent;
+    const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
+    const os = /iPhone|iPad/.test(ua) ? 'iPhone or iPad' : /Android/.test(ua) ? 'Android' : /Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : 'this device';
+    return `${browser} on ${os}`;
+  }
+  async function showAlerts() {
+    const on = canAlert() && Boolean(await subscription().catch(() => null));
+    $('d-alert-on').hidden = on || !canAlert();
+    $('d-alert-off').hidden = $('d-alert-test').hidden = !on;
+    if (!canAlert()) $('d-alert-msg').textContent = 'This browser can’t show alerts. Chrome on Android or a computer can.';
+  }
+  const keyBytes = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+
+  $('d-alert-on').addEventListener('click', (e: Event) =>
+    change(e.currentTarget as HTMLButtonElement, async () => {
+      if ((await Notification.requestPermission()) !== 'granted') return 'Your browser is set to block alerts from this site. Allow notifications for it, then try again.';
+      const [{ key }, reg] = [await adminDo('notify-key'), await navigator.serviceWorker.register(SW, { scope: SCOPE })];
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+      await adminDo('notify-on', { endpoint: sub.endpoint, label: thisDevice() });
+      await showAlerts();
+      return 'Alerts are on for this device.';
+    }, 'd-alert-msg'),
+  );
+  $('d-alert-off').addEventListener('click', (e: Event) =>
+    change(e.currentTarget as HTMLButtonElement, async () => {
+      const sub = await subscription();
+      if (sub) {
+        await adminDo('notify-off', { endpoint: sub.endpoint });
+        await sub.unsubscribe();
+      }
+      await showAlerts();
+      return 'Alerts are off for this device.';
+    }, 'd-alert-msg'),
+  );
+  $('d-alert-test').addEventListener('click', (e: Event) =>
+    change(e.currentTarget as HTMLButtonElement, async () => ((await adminDo('notify-test')).sent ? 'Sent. It should show up in a moment.' : 'No device took it. Turn alerts off and on again.'), 'd-alert-msg'),
+  );
+  $('d-devices').addEventListener('click', (e: Event) => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-device]');
+    if (b) change(b, async () => (await adminDo('notify-off', { id: b.dataset.device }), 'Turned off.'), 'd-alert-msg');
+  });
+
+  // ---------- start ----------
+  function shut(text: string, signIn = false) {
+    $('d-shut-text').textContent = text;
+    $('d-signin').hidden = !signIn;
+  }
+  (async () => {
+    if (!GATE || !account.maybeSignedIn()) return shut('Sign in with your own Google account to open this.', true);
+    try {
+      const u = await account.user();
+      if (!u) return shut('Sign in with your own Google account to open this.', true);
+      me = String(u.email || '').toLowerCase();
+      const keys = view() ? null : await account.adminKeys();
+      if (!keys) return shut('This page isn’t for this account.');
+      demos = await openAllDemos(keys.admin).catch(() => []); // no demos up is fine
+      await reload();
+    } catch (e) {
+      return shut(refusalText(e), e instanceof GateRefused && ['signed-out', 'terms'].includes(e.reason));
+    }
+    $('d-shut').hidden = true;
+    $('d-open').hidden = false;
+    $('d-give-demos').innerHTML = '<legend class="sr-only">Demos to share</legend>' + (demos.length
+      ? demos.map((d, i) => `<label><input type="checkbox" value="${esc(d.id)}"${i ? '' : ' checked'} /> ${esc(d.name)}${d.expires ? ` <span class="muted">(until ${esc(d.expires)})</span>` : ''}</label>`).join('')
+      : '<p class="muted">No demos are up right now.</p>');
+    $('d-link-demo').innerHTML = demos.map((d) => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('');
+    listLinks();
+    showAlerts();
+  })();
+</script>

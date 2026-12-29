@@ -1,14 +1,19 @@
+// Copyright (c) 2026 Simon Fridlyand. All rights reserved. Proprietary; see LICENSE.
+// SPDX-License-Identifier: LicenseRef-Proprietary
+//
 // The private side of the Project page and the boards, shared by both pages.
 //
-// One key: the admin demo key opens the private project list (public/_private/projects/, sealed
-// by scripts/encrypt-projects.mjs), the GitHub token kept on this device (sealed under it, see
-// store/vault.js), and the sealed museum. Only non-extractable keys are kept, in IndexedDB, each
-// with the salt it belongs to, so the next deploy (new salts) asks for the key again. Lock
-// forgets them all.
+// The admin's own Google sign-in gets two keys from the gate (auth.js adminKeys). One is new with
+// every deploy and opens the private project list (public/_private/projects/, sealed by
+// scripts/encrypt-projects.mjs) and the sealed museum. The other stays the same and seals the
+// GitHub token kept on this device (store/vault.js). Only non-extractable keys are kept, in
+// IndexedDB, each with the salt it belongs to, so after a deploy the device asks the gate again.
+// Lock forgets them all.
 
 import { tokenVault, idbKV } from './store/vault.js';
 import { sealedFetch, sealedUrl, forgetSession } from './gate-client.js';
 import { view } from './client-view.js';
+import { oldAdminKey } from './auth.js';
 
 const MANIFEST = sealedUrl('projects', 'manifest.json', '/_private/projects/manifest.json');
 const enc = new TextEncoder();
@@ -46,19 +51,32 @@ export async function savedProjects() {
   }
 }
 
-// Throws on a wrong key. Also unlocks the device's token and, for a museum project, the museum.
-export async function unlock(password, onStep = () => {}) {
+// `keys` is from auth.js adminKeys(). Throws if it doesn't open the list. Also unlocks the device's
+// token and, for a museum project, the museum.
+export async function unlock(adminKeys, onStep = () => {}) {
   const m = await loadManifest();
-  const key = await derive(password, fromB64(m.salt), m.iterations);
+  const key = await derive(adminKeys.admin, fromB64(m.salt), m.iterations);
   const projects = await openList(m, key); // throws if wrong
   await keys.set('projects', { salt: m.salt, key });
   onStep('token');
-  await vault.unlock(password);
+  await openVault(adminKeys.vault).catch(() => {});
   for (const p of projects.filter((x) => x.museum && x.url)) {
     onStep('museum');
-    await openMuseum(p.url, password).catch(() => {});
+    await openMuseum(p.url, adminKeys.admin).catch(() => {});
   }
   return projects;
+}
+
+// A device from before Dec 30, 2026 has its GitHub token sealed under the old admin key. It's moved to
+// the new one here, once. Only when nothing can open it any more is it dropped, and the board asks
+// for the token again.
+async function openVault(vaultKey) {
+  if (await vault.unlock(vaultKey)) return;
+  if (await vault.move(vaultKey)) return; // still unlocked with the old key
+  const old = await oldAdminKey(); // throws when the database can't be read: tried again next time
+  if (old && (await vault.unlock(old)) && (await vault.move(vaultKey))) return;
+  await vault.clearToken();
+  await vault.unlock(vaultKey);
 }
 
 // The museum keeps a derived key per sealed file (museum and admin layer), keyed by salt.

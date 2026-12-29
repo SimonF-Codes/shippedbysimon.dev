@@ -24,7 +24,7 @@ let session = null; // { token, scope, demos, email, expires }, always this acco
 export class GateRefused extends Error {
   constructor(reason, retryAfter = 0) {
     super(reason);
-    this.reason = reason; // 'signed-out' | 'not-invited' | 'bad-share-link' | 'terms' | 'limited' | 'down', or for a client view 'not-admin' | 'self'
+    this.reason = reason; // 'signed-out' | 'not-invited' | 'bad-share-link' | 'terms' | 'limited' | 'down', for the admin's own pages 'not-admin' | 'self' | 'blocked' | 'viewing'
     this.retryAfter = retryAfter;
   }
 }
@@ -165,6 +165,45 @@ async function viewSession() {
   return v;
 }
 
+// ---------- demo requests (src/pages/demos/request.astro) ----------
+
+// step is 'check', 'send' or 'mine' (gate/src/worker.js). Sends the account's own sign-in, since
+// someone asking has no session yet. Resolves to { ok, status, ...answer }.
+export async function askForDemo(step, body = {}) {
+  if (view()) throw new GateRefused('viewing');
+  const auth = await import('./auth.js');
+  const u = auth.signedInHere() ? await auth.ownUser().catch(() => null) : null;
+  if (!u) throw new GateRefused('signed-out');
+  let res;
+  try {
+    res = await fetch(`${GATE}/requests/${step}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...body, idToken: await u.getIdToken(), terms: forGate() }),
+    });
+  } catch {
+    throw new GateRefused('down');
+  }
+  return { status: res.status, retryAfter: Number(res.headers.get('Retry-After')) || 0, ...(await res.json().catch(() => ({}))), ok: res.ok };
+}
+
+// ---------- the dashboard (admin only; the gate enforces it) ----------
+
+export async function adminState() {
+  const res = await ownFetch(`${GATE}/admin`);
+  if (!res.ok) throw new GateRefused(res.status === 403 ? 'not-admin' : 'down');
+  return res.json();
+}
+
+// One change, for example adminDo('block', { email }). Throws with the gate's reason.
+export async function adminDo(act, extra = {}) {
+  if (view()) throw new GateRefused('viewing');
+  const res = await ownFetch(`${GATE}/admin`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ do: act, ...extra }) });
+  const answer = await res.json().catch(() => ({}));
+  if (!res.ok) throw new GateRefused(res.status === 403 ? 'not-admin' : answer.error === 'blocked' ? 'blocked' : 'down');
+  return answer;
+}
+
 // The admin's view of the gate's log, newest first.
 export async function accessLog(limit = 200) {
   const res = await sealedFetch(`${GATE}/log?limit=${limit}`);
@@ -184,7 +223,9 @@ export function refusalText(e) {
   if (r === 'signed-out') return 'Sign in to open this.';
   if (r === 'bad-share-link') return 'This share link isn’t working any more. Ask the person who sent it for a new one.';
   if (r === 'not-invited') return 'Nothing here is shared with this account. If you were invited, sign in with the address the invite went to.';
-  if (r === 'not-admin') return 'Only the admin can view the site as someone else.';
+  if (r === 'not-admin') return 'Only the admin can do that.';
+  if (r === 'blocked') return 'That account is blocked. Unblock it first.';
+  if (r === 'viewing') return 'That’s off here: a client view is read-only.';
   if (r === 'self') return 'That’s your own address. Pick someone else.';
   if (r === 'terms') return 'Tick the box to accept the Terms of Access first.';
   if (r === 'limited') return `Too many tries. Try again in ${Math.ceil(e.retryAfter / 60)} minutes.`;

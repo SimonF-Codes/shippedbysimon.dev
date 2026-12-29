@@ -75,21 +75,28 @@ jobs:
         run: npm run blog:encrypt
         env:
           BLOG_PASSWORD: ${{ secrets.BLOG_PASSWORD }}
-      # One secret per demo: add a line here for each new demo folder in the drafts repo.
+      # The key that seals everything private in this deploy. It's made here, used by the steps
+      # below and handed to the gate, which gives it only to the admin's Google sign-in. It isn't
+      # kept anywhere else, and the next deploy makes a new one (scripts/seal-key.mjs).
+      - name: Make this deploy's key
+        id: seal
+        run: |
+          KEY="$(openssl rand -hex 32)"
+          echo "::add-mask::$KEY"
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
       - name: Encrypt the demos
         run: npm run demos:encrypt
         env:
-          DEMOS_ADMIN_KEY: ${{ secrets.DEMOS_ADMIN_KEY }}
-          DEMO_01_PASSWORD: ${{ secrets.DEMO_01_PASSWORD }}
+          SEAL_KEY: ${{ steps.seal.outputs.key }}
           DEMOS_MARKERS_FILE: ${{ runner.temp }}/demo-markers.txt
-      # The private project list and which projects have boards (opened with the admin key).
+      # The private project list and which projects have boards.
       - name: Seal the private project list
         run: npm run projects:encrypt
         env:
-          DEMOS_ADMIN_KEY: ${{ secrets.DEMOS_ADMIN_KEY }}
+          SEAL_KEY: ${{ steps.seal.outputs.key }}
           DEMOS_MARKERS_FILE: ${{ runner.temp }}/demo-markers.txt
       # The design museum, a private project at /projects/design-museum/. Its private repo is read
-      # with a read-only deploy key; its data and pictures are sealed with the admin key while it
+      # with a read-only deploy key; its data and pictures are sealed with this deploy's key while it
       # builds, and its private names join the leak check. Skipped until the key exists. With the
       # gate on, it's built to read its sealed files from the gate.
       - name: Check out the museum
@@ -109,13 +116,13 @@ jobs:
           npm run build
           node scripts/markers.mjs >> "$RUNNER_TEMP/demo-markers.txt"
         env:
-          MUSEUM_PASSWORD: ${{ secrets.DEMOS_ADMIN_KEY }}
+          MUSEUM_PASSWORD: ${{ steps.seal.outputs.key }}
           VITE_GATE_URL: ${{ env.GATE_ON == 'yes' && vars.GATE_URL || '' }}
       - name: Gate tests
         if: env.GATE_ON == 'yes'
         run: npm --prefix gate test
       # Moves the sealed demos, project list and museum data behind the gate and deploys it (on
-      # main; other branches only check that it builds). Same secrets as the steps above.
+      # main; other branches only check that it builds). Same key as the steps above.
       - name: Put the private files behind the gate
         if: env.GATE_ON == 'yes'
         run: node scripts/gate-deploy.mjs ${{ env.HAS_MUSEUM == 'true' && '--museum .museum/viewer/dist' || '' }}
@@ -126,8 +133,7 @@ jobs:
           GATE_ADMIN_EMAIL: ${{ secrets.GATE_ADMIN_EMAIL }}
           FIREBASE_LOG_SA: ${{ secrets.FIREBASE_LOG_SA }}
           PUBLIC_GATE_URL: ${{ vars.GATE_URL }}
-          DEMOS_ADMIN_KEY: ${{ secrets.DEMOS_ADMIN_KEY }}
-          DEMO_01_PASSWORD: ${{ secrets.DEMO_01_PASSWORD }}
+          SEAL_KEY: ${{ steps.seal.outputs.key }}
       - name: Remove plain-text drafts
         run: rm -rf blog-drafts
       - run: npm run build

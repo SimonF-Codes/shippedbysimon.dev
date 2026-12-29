@@ -7,23 +7,24 @@
 // --dry-run, it only checks that the gate builds.
 //
 //  1. Reads public/_private/demos/manifest.json for the demo IDs.
-//  2. Makes one verifier per scope: hex(SHA-256(proof)), where proof is what the
-//     browser sends (see proof() below). The admin key and each DEMO_NN_PASSWORD
-//     come from the environment and are never written anywhere.
+//  2. Reads each demo's client name from the drafts (still checked out at this point) and turns
+//     it into keyed hashes, so the gate can tell that a demo request names a client without
+//     holding any client's name (gate/src/company.js).
 //  3. Copies the sealed files into gate/sealed/ and deletes them from public/,
 //     so GitHub Pages no longer serves them.
 //  4. Writes the gate's secrets to a temporary file, deploys with it, and deletes it.
 //
 // With --museum <dir> (a sealed museum build, made with VITE_GATE_URL set) it also moves the
 // museum's sealed data and pictures behind the gate and deletes them from <dir>, so only the
-// museum's pages and code go to GitHub Pages. MUSEUM_PASSWORD, if set and not the admin key,
-// becomes a "museum" scope that opens only the museum.
+// museum's pages and code go to GitHub Pages.
 
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { verifier, secretName } from './gate-proof.mjs';
+import { createHmac } from 'node:crypto';
+import { companyMessage, reduceCompany } from '../gate/src/company.js';
+import { sealKey } from './seal-key.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const DEMOS = path.join(ROOT, 'public', '_private', 'demos');
@@ -36,7 +37,6 @@ const fail = (msg) => {
   process.exit(1);
 };
 
-
 const arg = (name) => {
   const i = process.argv.indexOf(name);
   return i > 0 ? process.argv[i + 1] : '';
@@ -46,17 +46,6 @@ const MUSEUM_SEALED = ['museum.sealed.json', 'admin.sealed.json', 'm'];
 const dryRun = process.argv.includes('--dry-run') || (process.env.GITHUB_REF && process.env.GITHUB_REF !== 'refs/heads/main');
 
 const manifest = JSON.parse(await readFile(path.join(DEMOS, 'manifest.json'), 'utf8').catch(() => fail('No sealed demos: run `npm run demos:encrypt` first.')));
-const adminKey = process.env.DEMOS_ADMIN_KEY ?? '';
-if (adminKey.length < 20) fail('DEMOS_ADMIN_KEY is missing.');
-const verifiers = { admin: verifier(adminKey) };
-for (const g of manifest.gates) {
-  const pw = process.env[secretName(g.id)] ?? '';
-  if (!pw) fail(`${secretName(g.id)} is missing: add it to the gate step's env in deploy.yml.`);
-  verifiers[g.id] = verifier(pw);
-}
-const museumPw = process.env.MUSEUM_PASSWORD ?? '';
-if (museumDir && museumPw && museumPw !== adminKey) verifiers.museum = verifier(museumPw);
-
 if (!dryRun && !/^https:\/\/[a-z0-9.-]+$/.test(process.env.PUBLIC_GATE_URL ?? '')) {
   fail('Set the repository variable GATE_URL to the gate\'s address (https://..., no trailing slash) before the gate goes live.');
 }
@@ -65,7 +54,15 @@ const session = process.env.GATE_SESSION_SECRET ?? '';
 if (session.length < 32) fail('GATE_SESSION_SECRET is missing or shorter than 32 characters.');
 const adminEmail = (process.env.GATE_ADMIN_EMAIL ?? '').trim();
 if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(adminEmail)) fail('GATE_ADMIN_EMAIL is missing: the Google address that opens everything.');
-const secrets = { GATE_VERIFIERS: JSON.stringify(verifiers), GATE_SESSION_SECRET: session, GATE_ADMIN_EMAIL: adminEmail };
+
+const match = {};
+for (const g of manifest.gates) {
+  const meta = JSON.parse(await readFile(path.join(ROOT, 'blog-drafts', 'demos', g.id, 'demo.json'), 'utf8').catch(() => fail(`demos/${g.id}/demo.json is gone: run this before the drafts are removed.`)));
+  const names = [meta.client, ...(Array.isArray(meta.aliases) ? meta.aliases : [])].filter((n) => reduceCompany(n).length >= 2);
+  match[g.id] = [...new Set(names.map((n) => createHmac('sha256', session).update(companyMessage(n)).digest('hex')))];
+}
+// GATE_VERIFIERS held the old passwords' checks; it's overwritten so none stays on the gate.
+const secrets = { SEAL_KEY: sealKey(), DEMO_MATCH: JSON.stringify(match), GATE_SESSION_SECRET: session, GATE_ADMIN_EMAIL: adminEmail, GATE_VERIFIERS: 'none' };
 // The Terms of Access version a session needs, from the same file the lock screens use.
 const termsVersion = /version:\s*['"]([^'"]+)['"]/.exec(await readFile(path.join(ROOT, 'src', 'data', 'terms.ts'), 'utf8').catch(() => ''))?.[1] ?? '';
 if (!termsVersion) fail('Could not read the terms version from src/data/terms.ts.');
@@ -108,4 +105,4 @@ if (!dryRun) {
   await rm(path.join(ROOT, 'public', '_private'), { recursive: true, force: true });
   if (museumDir) for (const f of MUSEUM_SEALED) await rm(path.join(museumDir, f), { recursive: true, force: true });
 }
-console.log(dryRun ? 'Gate checked.' : `Gate deployed with ${Object.keys(verifiers).length} scopes; sealed files removed from the Pages build.`);
+console.log(dryRun ? 'Gate checked.' : `Gate deployed with ${manifest.gates.length} demo(s); sealed files removed from the Pages build.`);

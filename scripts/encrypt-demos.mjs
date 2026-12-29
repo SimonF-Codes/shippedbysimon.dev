@@ -4,33 +4,32 @@
 //
 // blog-drafts/ is a clone of the private SimonF-Codes/shippedbysimon-blog-drafts
 // repo and is git-ignored here, so nothing about a demo reaches the public repo
-// in plain text. The deploy workflow runs this with the passwords from GitHub
-// Actions secrets; locally they come from 1Password (`npm run demos:encrypt:op`).
-// The output is git-ignored and rebuilt on every deploy, with fresh salts and keys.
+// in plain text. The deploy workflow runs this with SEAL_KEY, a key it makes for that
+// one deploy (locally a throwaway one is made). The output is git-ignored and rebuilt
+// on every deploy, with fresh salts and keys.
 //
 // Each demo is a folder named with a neutral ID (demo-01, demo-02, ...), because
-// the ID is public: it appears in file names and in the secret's name.
+// the ID is public: it appears in file names.
 //
 //   blog-drafts/demos/demo-01/
 //     demo.json     name, client, summary, details[], stack[], dataNote, order,
 //                   expires ("YYYY-MM-DD": the demo comes down on that day),
-//                   draft (true to leave it out), markers[] (extra leak-check strings)
+//                   draft (true to leave it out), markers[] (extra leak-check strings),
+//                   aliases[] (other names the client goes by, for demo requests)
 //     app/          the demo itself: index.html plus any files it loads (images, data)
 //
-// Two kinds of password, each its own Actions secret and 1Password item:
-//   DEMOS_ADMIN_KEY      opens the list of every demo
-//   DEMO_01_PASSWORD     opens only demo-01 (the ID in capitals, "-" as "_")
-//
-// How it's sealed: every demo gets a random content key. Its details, its page
-// and each of its files are encrypted with that key (AES-256-GCM). The demo's own
-// password wraps the content key (PBKDF2-SHA256, 600,000 iterations, its own salt),
-// and the admin bundle, under the admin key with another salt, lists every demo
-// with its content key and its password (the sign-in page hands a demo's password
-// to the people invited to it; content keys change every deploy, passwords don't).
+// How it's sealed: every demo gets a random content key. Its details, its page and each of its
+// files are encrypted with that key (AES-256-GCM). The content key is wrapped twice
+// (PBKDF2-SHA256, 600,000 iterations, a salt each): once with the demo's own key, which the gate
+// gives to the people the demo is shared with, and once inside the admin bundle, which lists
+// every demo and opens with the deploy's SEAL_KEY, which the gate gives to the admin alone.
+// Both are new with every deploy (gate/src/demo-keys.js) and no one ever types or keeps one.
 
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { webcrypto as crypto } from 'node:crypto';
 import path from 'node:path';
+import { demoKey } from '../gate/src/demo-keys.js';
+import { sealKey } from './seal-key.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const SRC = path.join(ROOT, 'blog-drafts', 'demos');
@@ -44,8 +43,7 @@ const fail = (msg) => {
   process.exit(1);
 };
 
-const adminKey = process.env.DEMOS_ADMIN_KEY ?? '';
-if (adminKey.length < 20) fail('DEMOS_ADMIN_KEY is missing or shorter than 20 characters. Run `npm run demos:encrypt:op` to read it from 1Password.');
+const adminKey = sealKey();
 
 const enc = new TextEncoder();
 const b64 = (buf) => Buffer.from(buf instanceof ArrayBuffer ? new Uint8Array(buf) : buf).toString('base64');
@@ -138,7 +136,6 @@ await mkdir(OUT, { recursive: true });
 const markers = [];
 const adminList = [];
 const gates = [];
-const seen = new Map();
 
 for (const id of ids) {
   if (!ID.test(id)) fail(`demos/${id}: name the folder demo-01, demo-02 and so on. The name is public, so keep the client out of it.`);
@@ -154,13 +151,6 @@ for (const id of ids) {
     continue;
   }
 
-  const secret = `${id.toUpperCase().replace(/-/g, '_')}_PASSWORD`;
-  const password = process.env[secret] ?? '';
-  if (password.length < 12) fail(`${secret} is missing or shorter than 12 characters. Add it as an Actions secret, to the deploy workflow's env, and to .env.demos.1password.`);
-  if (password === adminKey) fail(`${secret} must differ from the admin key.`);
-  if (seen.has(password)) fail(`${secret} is the same as ${seen.get(password)}'s. Each demo needs its own password.`);
-  seen.set(password, secret);
-
   const info = {
     id,
     name: String(meta.name || id),
@@ -172,7 +162,7 @@ for (const id of ids) {
     expires: meta.expires || '',
     order: Number(meta.order ?? 99),
   };
-  markers.push(info.name, info.client, ...(Array.isArray(meta.markers) ? meta.markers.map(String) : []));
+  markers.push(info.name, info.client, ...[meta.markers, meta.aliases].flatMap((l) => (Array.isArray(l) ? l.map(String) : [])));
 
   const contentKeyRaw = rand(32);
   const contentKey = await crypto.subtle.importKey('raw', contentKeyRaw, 'AES-GCM', false, ['encrypt']);
@@ -205,8 +195,8 @@ for (const id of ids) {
   await writeFile(path.join(OUT, `${id}.json`), JSON.stringify({ v: 3, ...(await seal(contentKey, enc.encode(payload))) }) + '\n');
 
   const salt = rand(16);
-  gates.push({ id, salt: b64(salt), ...(await seal(await passwordKey(password, salt), contentKeyRaw)) });
-  adminList.push({ ...info, key: b64(contentKeyRaw), password, hasApp: Boolean(app) });
+  gates.push({ id, salt: b64(salt), ...(await seal(await passwordKey(await demoKey(adminKey, id), salt), contentKeyRaw)) });
+  adminList.push({ ...info, key: b64(contentKeyRaw), hasApp: Boolean(app) });
   console.log(`${id}: encrypted${app ? `, page and ${Object.keys(assets).length} file(s)` : ', no app yet'}`);
 }
 

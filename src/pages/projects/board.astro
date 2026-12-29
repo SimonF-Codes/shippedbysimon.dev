@@ -2,9 +2,9 @@
 import Base from '../../layouts/Base.astro';
 ---
 
-<!-- One board per project. Nothing about any project is in this page: after the admin key opens
-     the private list, tickets are read from and saved to the private site-data repo through
-     GitHub's API, with the token kept on this device (sealed under the admin key). -->
+<!-- One board per project. Nothing about any project is in this page: once the
+     admin's sign-in opens the private list, tickets are read from and saved to the private
+     site-data repo through GitHub's API, with the token kept sealed on this device. -->
 <Base title="Boards" description="Private." noindex connect={['https://api.github.com']} auth="session">
   <section id="b-lock" class="center" hidden>
     <div class="card narrow">
@@ -19,7 +19,7 @@ import Base from '../../layouts/Base.astro';
     <div class="card narrow">
       <p class="eyebrow">Boards</p>
       <h1>Add this device's GitHub token</h1>
-      <p class="muted">Paste the fine-grained token from 1Password. It's kept on this device only, sealed under the admin key, and used to read and save the boards.</p>
+      <p class="muted">Paste the fine-grained token from 1Password. It's kept on this device only, sealed so that only your sign-in opens it, and used to read and save the boards.</p>
       <form id="b-token-form" autocomplete="off">
         <label for="b-tok" class="sr-only">GitHub token</label>
         <input id="b-tok" type="password" placeholder="github_pat_…" required spellcheck="false" />

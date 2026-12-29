@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Simon Fridlyand. All rights reserved. Proprietary; see LICENSE.
+// SPDX-License-Identifier: LicenseRef-Proprietary
+//
 // Opens the demos from outside the /demos/ page (the sign-in page uses it), leaving the same
 // non-extractable keys in the same IndexedDB store the /demos/ page reads, so it opens unlocked.
 // Keep this in step with the script in src/pages/demos.astro and scripts/encrypt-demos.mjs.
@@ -41,8 +44,8 @@ async function derive(password, salt, iterations) {
 }
 const open = (key, s) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(s.iv) }, key, fromB64(s.data));
 
-// The admin key: checks it, keeps the key for /demos/, and returns every demo with its
-// password (so invites can hand one on). Throws if the key is wrong.
+// The admin's key for this deploy (auth.js adminKeys): keeps what it opens for /demos/ and returns
+// every demo. Throws if the key doesn't open them.
 export async function openAllDemos(adminKey) {
   const m = await demosManifest();
   const key = await derive(adminKey, m.admin.salt, m.iterations);
@@ -62,22 +65,11 @@ async function adminList(m, key) {
   const today = new Date().toISOString().slice(0, 10);
   return list.demos
     .filter((d) => !d.expires || d.expires > today)
-    .map(({ id, name, expires, password }) => ({ id, name, expires, password }));
+    .map(({ id, name, client, expires }) => ({ id, name, client: client || '', expires }));
 }
 
-// Just checks an admin key, keeping nothing.
-export async function isAdminKey(adminKey) {
-  try {
-    const m = await demosManifest();
-    await open(await derive(adminKey, m.admin.salt, m.iterations), m.admin);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-// One demo's own password: keeps that demo's key for /demos/ (and only that one, since /demos/
-// shows a visitor one demo). Returns false if the demo is gone or the password doesn't open it.
+// One demo's own key, from the gate: keeps what it opens for /demos/ (and only that one, since /demos/
+// shows a visitor one demo). Returns false if the demo is gone or the key doesn't open it.
 export async function openOneDemo(id, password) {
   const m = await demosManifest();
   const gate = m.gates.find((g) => g.id === id);

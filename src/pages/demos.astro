@@ -30,6 +30,7 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
         <button class="button primary" type="submit">Sign in to open</button>
       </form>
       <p id="error" class="error" role="alert" hidden></p>
+      <p class="signin">No invite? <a href="/demos/request/">Ask for a demo</a></p>
       {gated && <p class="fine">Each sign-in and each opened demo is recorded with the account, the time, an approximate location and the browser.</p>}
     </div>
   </section>
@@ -110,9 +111,8 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
   import { demoKeysDb, describe } from '../scripts/client-view.js';
   // The only way in is signing in (src/pages/account.astro, src/scripts/auth.js): the admin's
   // Google account opens every demo, an invited address (or anyone who signed in through a share
-  // link) opens the demos shared with it. The keys come from the account (Firestore, under its
-  // rules); with the gate on (PUBLIC_GATE_URL), the sealed files come from the gate, which checks
-  // the sign-in itself and logs it (src/scripts/gate-client.js). The browser keeps only
+  // link) opens the demos shared with it. The keys and the sealed files both
+  // come from the gate, which checks the sign-in itself and logs it (src/scripts/gate-client.js). The browser keeps only
   // non-extractable keys, in IndexedDB, until Lock is pressed or the next deploy.
 
   type Sealed = { iv: string; data: string };
@@ -364,9 +364,9 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
   }
 
   function listHtml(demos: AdminEntry[]) {
-    if (!demos.length) return `<h1>All demos</h1><p class="muted">No demos yet.${GATE ? ' <a href="#/_log">Access log</a>' : ''}</p>`;
+    if (!demos.length) return `<h1>All demos</h1><p class="muted">No demos yet. <a href="/dashboard/">User dashboard</a>${GATE ? ' <a href="#/_log">Access log</a>' : ''}</p>`;
     return (
-      '<h1>All demos</h1><p class="muted">Each demo is shared by email invite.' +
+      '<h1>All demos</h1><p class="muted">Who can open them is on your <a href="/dashboard/">user dashboard</a>.' +
       (GATE ? ' <a href="#/_log">Access log</a>' : '') +
       '</p><div id="admin-bar" class="admin-bar"></div><ul class="demo-list">' +
       demos
@@ -389,12 +389,18 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
     const when = (r: LogRow) => new Date(String(r.at)).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
     const WHY: Record<string, string> = {
       limited: 'Blocked (too many tries)', 'not-invited': 'Turned away (nothing shared)', 'bad-share-link': 'Turned away (bad share link)',
-      'no-terms': 'Turned away (terms not accepted)', unverified: 'Turned away (email not verified)', 'bad-sign-in': 'Turned away (sign-in not valid)', wrong: 'Wrong password',
+      'no-terms': 'Turned away (terms not accepted)', unverified: 'Turned away (email not verified)', 'bad-sign-in': 'Turned away (sign-in not valid)', wrong: 'Wrong password', blocked: 'Turned away (blocked)',
     };
-    const what = (r: LogRow) => (r.event === 'view-as' ? (r.result === 'ok' ? 'Started a client view' : 'Turned away (client view is admin only)') : r.event === 'open' ? (r.viewingAs ? 'Opened in client view' : 'Opened') : r.result === 'ok' ? (r.event === 'signin' ? 'Signed in' : 'Unlocked') : WHY[String(r.result)] || String(r.result ?? ''));
-    const cls = (r: LogRow) => (r.event === 'open' || r.result === 'ok' ? 'ok' : 'bad');
+    // Demo requests and what the admin did on the dashboard.
+    const ASKED: Record<string, string> = { match: 'Looked for a demo: found', 'no-match': 'Looked for a demo: none', sent: 'Asked for a demo', limited: 'Asked too often today' };
+    const DID: Record<string, string> = {
+      approve: 'Approved a request', decline: 'Declined a request', answered: 'Answered a request', forget: 'Deleted a request', share: 'Gave access', remove: 'Removed access',
+      block: 'Blocked', unblock: 'Unblocked', 'notify-on': 'Turned on alerts', 'notify-off': 'Turned off alerts', 'notify-test': 'Tried an alert',
+    };
+    const what = (r: LogRow) => (r.event === 'admin' && r.result === 'ok' ? DID[String(r.act)] || 'Changed something' : r.event === 'admin' ? 'Turned away (dashboard is admin only)' : String(r.event).startsWith('request') && ASKED[String(r.result)] ? ASKED[String(r.result)] : r.event === 'view-as' ? (r.result === 'ok' ? 'Started a client view' : 'Turned away (client view is admin only)') : r.event === 'open' ? (r.viewingAs ? 'Opened in client view' : 'Opened') : r.result === 'ok' ? (r.event === 'signin' ? 'Signed in' : 'Unlocked') : WHY[String(r.result)] || String(r.result ?? ''));
+    const cls = (r: LogRow) => (r.event === 'open' || ['ok', 'match', 'no-match', 'sent'].includes(String(r.result)) ? 'ok' : 'bad');
     // A client view's rows are always the admin's own, never a visit by the person viewed.
-    const who = (r: LogRow) => [r.email, r.scope === 'admin' ? 'admin' : String(r.via ?? '').startsWith('share:') ? 'share link' : '', r.viewingAs ? `viewing as ${describe(String(r.viewingAs)).label}` : ''].filter(Boolean).join(' · ');
+    const who = (r: LogRow) => [r.email, r.scope === 'admin' ? 'admin' : String(r.via ?? '').startsWith('share:') ? 'share link' : '', r.viewingAs ? `viewing as ${describe(String(r.viewingAs)).label}` : '', r.about ? `for ${r.about}` : '', r.company ? `“${r.company}”` : ''].filter(Boolean).join(' · ');
     const place = (r: LogRow) => [r.city, r.region, r.country].filter(Boolean).join(', ');
     const browser = (r: LogRow) => {
       const ua = String(r.userAgent ?? '');
@@ -404,7 +410,7 @@ if (import.meta.env.PROD && process.env.CI && !gated && !existsSync('public/_pri
     };
     return (
       '<p><a href="#">← All demos</a></p><h1>Access log</h1>' +
-      `<p class="muted">The latest ${rows.length} sign-ins, opened demos and client views.${err ? ' The log store isn’t set up yet, so rows only reach the gate’s own console.' : ''}</p>` +
+      `<p class="muted">The latest ${rows.length} sign-ins, opened demos, requests and dashboard changes.${err ? ' The log store isn’t set up yet, so rows only reach the gate’s own console.' : ''}</p>` +
       '<div class="log-wrap"><table class="log"><thead><tr><th>When</th><th>What</th><th>Demo</th><th>Who</th><th>Where</th><th>Browser</th><th>Visitor</th></tr></thead><tbody>' +
       rows
         .map((r) =>

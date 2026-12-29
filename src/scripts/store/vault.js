@@ -1,12 +1,16 @@
-// Keeps the GitHub token on this device sealed under the admin key.
+// Copyright (c) 2026 Simon Fridlyand. All rights reserved. Proprietary; see LICENSE.
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //
-// The admin key is stretched with PBKDF2 (600k rounds, its own salt) into an AES-GCM key that
-// cannot be exported. That key and the sealed token sit in IndexedDB; the token itself and the
-// admin key are never written anywhere in plain text. Lock() forgets the key, so the token
-// can't be opened again until the admin key is typed.
+// Keeps the GitHub token on this device, sealed under a key only the admin's Google sign-in gets
+// from the gate (auth.js adminKeys().vault, the same on every device and after every deploy).
 //
-//   const v = tokenVault(idbKV("dm-vault"));
-//   await v.unlock(adminKey);       // true if the key opens what's stored (or nothing is stored yet)
+// That key is stretched with PBKDF2 (600k rounds, its own salt) into an AES-GCM key that cannot be
+// exported. The stretched key and the sealed token sit in IndexedDB; the token itself is never
+// written anywhere in plain text. lock() forgets the key, so the token can't be opened again
+// until the admin signs in.
+//
+//   const v = tokenVault(idbKV("site-vault"));
+//   await v.unlock(vaultKey);       // true if the key opens what's stored (or nothing is stored yet)
 //   await v.setToken("github_pat_…");
 //   await v.token();                // the token, or null when locked or unset
 
@@ -22,22 +26,33 @@ async function derive(secret, salt, subtle) {
 export function tokenVault(kv, { crypto: c = globalThis.crypto } = {}) {
   const subtle = c.subtle;
   return {
-    async unlock(adminKey) {
-      if (!adminKey) return false;
+    async unlock(secret) {
+      if (!secret) return false;
       let salt = await kv.get("salt");
       if (!salt) {
         salt = c.getRandomValues(new Uint8Array(16));
         await kv.set("salt", salt);
       }
-      const key = await derive(adminKey, salt, subtle);
+      const key = await derive(secret, salt, subtle);
       const sealed = await kv.get("token");
       if (sealed) {
         try {
           await subtle.decrypt({ name: "AES-GCM", iv: sealed.iv }, key, sealed.data);
         } catch {
-          return false; // wrong admin key
+          return false; // sealed under another key
         }
       }
+      await kv.set("key", key);
+      return true;
+    },
+    // Seals the stored token under another key. False if this device can't open it now.
+    async move(secret) {
+      const token = await this.token();
+      if (!token) return false;
+      const key = await derive(secret, await kv.get("salt"), subtle);
+      const iv = c.getRandomValues(new Uint8Array(12));
+      const data = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv }, key, enc.encode(token)));
+      await kv.set("token", { iv, data });
       await kv.set("key", key);
       return true;
     },
@@ -49,7 +64,7 @@ export function tokenVault(kv, { crypto: c = globalThis.crypto } = {}) {
     },
     async setToken(token) {
       const key = await kv.get("key");
-      if (!key) throw new Error("Unlock with the admin key first.");
+      if (!key) throw new Error("Sign in as the admin first.");
       const t = String(token || "").trim();
       if (!/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/.test(t)) throw new Error("That doesn't look like a GitHub token.");
       const iv = c.getRandomValues(new Uint8Array(12));

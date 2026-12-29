@@ -6,7 +6,6 @@ dist/
 .env
 .env.*
 !.env.1password
-!.env.demos.1password
 !.env.firebase.1password
 blog-drafts/
 # Built by the deploy workflow from the private drafts repo

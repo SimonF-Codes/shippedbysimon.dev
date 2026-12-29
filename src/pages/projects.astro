@@ -15,7 +15,7 @@ import { projects, site } from '../data/site';
     {projects.map((p) => <ProjectCard project={p} level={2} />)}
   </div>
 
-  <!-- Private projects and boards: filled in only after the admin key opens them. -->
+  <!-- Private projects and boards: filled in only for the admin's own sign-in. -->
   <section id="private" hidden>
     <div class="private-head">
       <p class="eyebrow">Private</p>
@@ -92,8 +92,8 @@ import { projects, site } from '../data/site';
     const settings = await adminSettings();
     if (!settings) return;
     if (!p) {
-      // The admin's account has no admin key saved yet, so nothing private can open here.
-      document.getElementById('gate-text')!.textContent = 'You’re signed in. Save your admin key once on your account page to open private projects on every device.';
+      // Signed in as the admin, but the gate didn't open the list just now.
+      document.getElementById('gate-text')!.textContent = 'You’re signed in, but your private projects didn’t open. Your account page says why.';
       document.getElementById('gate-link')!.textContent = 'Account';
     }
     const cards = [...document.querySelectorAll<HTMLElement>('#public-list > [data-hide-id], #private-list > [data-hide-id]')].map((el) => ({
