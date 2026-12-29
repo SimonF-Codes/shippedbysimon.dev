@@ -231,7 +231,7 @@ async function demosNow(auth, env) {
 }
 
 // What opens this session's sealed files. The admin gets this deploy's key and the one that seals
-// the GitHub token on each of his devices (it stays the same between deploys); anyone else, and
+// the GitHub token on each of the admin's devices (it stays the same between deploys); anyone else, and
 // a client view, gets the keys of the demos they can open.
 async function keys(request, env, head) {
   const auth = await readToken(request, env);
@@ -250,7 +250,7 @@ async function keys(request, env, head) {
 const grantedDemos = (grant) => Object.keys(grant?.demos || {}).filter((id) => DEMO.test(id)).sort();
 const linkWorks = (link) => Boolean(link && link.active === true && DEMO.test(link.demo || '') && (!link.expires || link.expires > new Date().toISOString().slice(0, 10)));
 const isAdminEmail = (env, email) => Boolean(env.GATE_ADMIN_EMAIL) && String(email || '').toLowerCase() === env.GATE_ADMIN_EMAIL.toLowerCase();
-// The admin's own session, not a client view he started.
+// The admin's own session, not a client view started from it.
 const isAdmin = (env, auth) => Boolean(auth) && auth.s === 'admin' && !auth.as && isAdminEmail(env, auth.u);
 
 async function demosUp(env, url) {

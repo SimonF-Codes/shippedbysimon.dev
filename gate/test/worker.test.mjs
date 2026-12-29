@@ -388,7 +388,7 @@ test('the admin gets this deploy’s key; anyone else only their own demos’ ke
   const token = await theirToken('keys1@example.org', ['demo-01']);
   const theirs = await (await call('/keys', { token })).json();
   assert.deepEqual(theirs, { demos: { 'demo-01': await demoKey(SEAL, 'demo-01') } });
-  // In a client view the admin gets what that person gets, not his own.
+  // In a client view the admin gets what that person gets, not everything.
   const { token: view } = await (await viewAs('keys1@example.org', await adminToken())).json();
   assert.deepEqual(await (await call('/keys', { token: view })).json(), theirs);
   const { token: none } = await (await viewAs('no-access', await adminToken())).json();
@@ -592,7 +592,7 @@ test('someone blocked can’t get back in: not by an open session, a share link,
   await change('unblock', { email: BAD });
   assert.equal((await enter(BAD, undefined)).status, 200, 'the link is on in this test, so it works again');
   assert.equal(accountOf('A.b+c@Example.org'), 'a.b@example.org');
-  assert.equal((await change('block', { email: 'owner+x@example.com' })).status, 400, 'the admin can’t block himself');
+  assert.equal((await change('block', { email: 'owner+x@example.com' })).status, 400, 'the admin can’t block the admin');
 });
 
 // ---------- alerts ----------

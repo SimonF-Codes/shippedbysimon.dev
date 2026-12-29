@@ -59,7 +59,7 @@ import TermsAgree from '../../components/TermsAgree.astro';
 
       <p class="fine" id="r-kept">
         What’s kept when you ask: your name, company and what you write here, the address you signed in with, the time, an approximate location, your network
-        and your browser. Company names you check are kept too. Only Simon sees it. To have a request deleted, email him from the link at the bottom of this page.
+        and your browser. Company names you check are kept too. Only Simon sees it. To have a request deleted, email Simon from the link at the bottom of this page.
       </p>
     </div>
   </section>
@@ -194,7 +194,7 @@ import TermsAgree from '../../components/TermsAgree.astro';
     }
     $('r-sent-text').textContent = a.waiting
       ? 'You’ve already asked for this, and it’s waiting for Simon.'
-      : `Sent to Simon. If he says yes, a sign-in link goes to ${email}. Nothing opens until then.`;
+      : `Sent to Simon. If Simon says yes, a sign-in link goes to ${email}. Nothing opens until then.`;
     show('sent');
     $('r-title').textContent = a.waiting ? 'Already sent' : 'Request sent';
     $('r-title').focus();
@@ -216,7 +216,7 @@ import TermsAgree from '../../components/TermsAgree.astro';
         return;
       }
       if (a.ok) return showNew(`No demo matched “${who.company}”. If the name is spelled right, tell Simon what you’d like to see.`);
-      if (a.error === 'checks-used') return showNew('That’s all the names that can be checked today. Tell Simon what you’re after, and he’ll match it up himself.');
+      if (a.error === 'checks-used') return showNew('That’s all the names that can be checked today. Tell Simon what you’re after, and it gets matched up by hand.');
       $('r-msg').textContent = refused(a);
     });
   });
